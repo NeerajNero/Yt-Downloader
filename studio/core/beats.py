@@ -190,7 +190,8 @@ def default_range(peak_s: float, beats: Sequence[float] | None, duration: float 
 def decode_wav(src: Path, out: Path, tools: Tools, sr: int = SR) -> Path:
     """ffmpeg → mono `sr` Hz 16-bit wav; raises RuntimeError on failure."""
     r = subprocess.run([tools.ffmpeg, "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", str(sr),
-                        "-c:a", "pcm_s16le", "-f", "wav", str(out)], capture_output=True, text=True)
+                        "-c:a", "pcm_s16le", "-f", "wav", str(out)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0 or not out.is_file():
         raise RuntimeError((r.stderr or "").strip()[-400:] or "ffmpeg could not decode the track")
     return out

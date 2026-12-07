@@ -94,7 +94,7 @@ def measure(ref: Path, tools: Tools, report: Report, should_cancel: ShouldCancel
 
     report(None, "measuring loudness")
     lo = subprocess.run([tools.ffmpeg, "-i", str(ref), "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-                        capture_output=True, text=True).stderr
+                        capture_output=True, text=True, encoding="utf-8", errors="replace").stderr or ""
     m = re.search(r"I:\s+(-?[0-9.]+)\s+LUFS", lo)
     lufs = float(m.group(1)) if m else None
     m = re.search(r"LRA:\s+(-?[0-9.]+)\s+LU", lo)

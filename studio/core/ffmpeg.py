@@ -25,6 +25,13 @@ MEDIA_EXTS = {".mkv", ".mp4", ".webm", ".m4a", ".mov", ".mp3", ".opus"}
 IMAGE_EXTS = {".webp", ".jpg", ".jpeg", ".png"}
 
 
+def _run_text(cmd: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """Run a command capturing UTF-8 text (Windows defaults text=True to cp1252)."""
+    return subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+    )
+
+
 @dataclass(frozen=True)
 class Tools:
     ffmpeg: str = "ffmpeg"
@@ -47,22 +54,20 @@ class Tools:
     # ---- probes ----------------------------------------------------------
 
     def probe_duration(self, src) -> float | None:
-        out = subprocess.run(
-            [self.ffprobe, "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=nw=1:nk=1", str(src)],
-            capture_output=True, text=True,
-        ).stdout.strip()
+        out = (_run_text([
+            self.ffprobe, "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=nw=1:nk=1", str(src),
+        ]).stdout or "").strip()
         try:
             return float(out)
         except ValueError:
             return None
 
     def probe_fps(self, src) -> float:
-        out = subprocess.run(
-            [self.ffprobe, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", str(src)],
-            capture_output=True, text=True,
-        ).stdout.strip()
+        out = (_run_text([
+            self.ffprobe, "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", str(src),
+        ]).stdout or "").strip()
         try:
             num, den = out.split("/")
             fps = float(num) / float(den)
@@ -71,22 +76,20 @@ class Tools:
             return 30.0
 
     def probe_dims(self, src) -> tuple[int, int]:
-        out = subprocess.run(
-            [self.ffprobe, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height", "-of", "csv=p=0", str(src)],
-            capture_output=True, text=True,
-        ).stdout.strip().split(",")
+        out = (_run_text([
+            self.ffprobe, "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", str(src),
+        ]).stdout or "").strip().split(",")
         return int(out[0]), int(out[1])
 
     def probe_local(self, src) -> dict:
         """ffprobe metadata for a local media file (v1 `probe_local`)."""
         src = Path(src)
-        out = subprocess.run(
-            [self.ffprobe, "-v", "error", "-print_format", "json",
-             "-show_format", "-show_streams", str(src)],
-            capture_output=True, text=True,
-        )
-        if out.returncode != 0:
+        out = _run_text([
+            self.ffprobe, "-v", "error", "-print_format", "json",
+            "-show_format", "-show_streams", str(src),
+        ])
+        if out.returncode != 0 or not out.stdout:
             raise RuntimeError("ffprobe can't read that file — is it a video?")
         info = json.loads(out.stdout)
         video = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
@@ -103,16 +106,14 @@ class Tools:
     def has_subtitles_filter(self) -> bool:
         """True if this ffmpeg build can burn captions (libass subtitles filter)."""
         try:
-            out = subprocess.run([self.ffmpeg, "-hide_banner", "-filters"],
-                                 capture_output=True, text=True, timeout=15).stdout
+            out = _run_text([self.ffmpeg, "-hide_banner", "-filters"], timeout=15).stdout or ""
             return " subtitles " in out
         except (OSError, subprocess.TimeoutExpired):
             return False
 
     def has_encoder(self, name: str) -> bool:
         try:
-            out = subprocess.run([self.ffmpeg, "-hide_banner", "-encoders"],
-                                 capture_output=True, text=True, timeout=15).stdout
+            out = _run_text([self.ffmpeg, "-hide_banner", "-encoders"], timeout=15).stdout or ""
             return f" {name} " in out
         except (OSError, subprocess.TimeoutExpired):
             return False
@@ -138,7 +139,7 @@ class Tools:
         if os.name == "nt":
             creation["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, **creation)
+                                text=True, encoding="utf-8", errors="replace", **creation)
         stderr_lines: list[str] = []
 
         def _drain():

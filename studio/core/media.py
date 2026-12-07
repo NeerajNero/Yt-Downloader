@@ -55,7 +55,7 @@ def detect_borders(src: Path, tools: Tools) -> dict:
         "-vf", "cropdetect=limit=24:round=2:reset=0",
         "-an", "-f", "null", "-",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     matches = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr)
     if not matches:
         return {"trim_x": 0.0, "trim_y": 0.0}
@@ -136,7 +136,7 @@ def clip_pack(src: Path, out_dir: Path, scenes: dict, tools: Tools, encoder: str
             *encoders.video_args(encoder, "fast"), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
             "-loglevel", "error", str(out),
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode == 0:
             manifest.append({"file": out.name, "start": round(cs, 2),
                              "end": round(ce, 2), "len": round(ce - cs, 2)})
@@ -154,7 +154,7 @@ def detect_silences(src: Path, tools: Tools, threshold_db: float = -30.0, min_si
         [tools.ffmpeg, "-i", str(src), "-vn",
          "-af", f"silencedetect=n={threshold_db}dB:d={min_silence}",
          "-f", "null", "-"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     starts = [float(m) for m in re.findall(r"silence_start: ([0-9.]+)", det.stderr)]
     ends = [float(m) for m in re.findall(r"silence_end: ([0-9.]+)", det.stderr)]
