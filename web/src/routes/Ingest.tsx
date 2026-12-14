@@ -14,12 +14,12 @@ const PIPELINES = [
 export default function Ingest() {
   const nav = useNavigate()
   const [url, setUrl] = useState('')
-  const [info, setInfo] = useState<ProbeResult | null>(null)
+  const [checked, setChecked] = useState<{ url: string; info: ProbeResult } | null>(null)
+  const info = checked?.url === url.trim() ? checked.info : null
   const [quality, setQuality] = useState('best')
   const [note, setNote] = useState('')
   const [pipeline, setPipeline] = useState('prepare')
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [probing, setProbing] = useState(false)
   const [starting, setStarting] = useState(false)
   const [upload, setUpload] = useState<{ name: string; pct: number } | null>(null)
@@ -27,10 +27,10 @@ export default function Ingest() {
 
   const check = async () => {
     const trimmed = url.trim()
-    if (!trimmed) return
-    setError(null); setNotice(null); setInfo(null); setProbing(true)
+    if (!trimmed || probing) return
+    setError(null); setChecked(null); setProbing(true)
     try {
-      setInfo(await probeUrl(trimmed))
+      setChecked({ url: trimmed, info: await probeUrl(trimmed) })
       setQuality('best')
     } catch (e) {
       setError((e as Error).message)
@@ -45,7 +45,6 @@ export default function Ingest() {
         url: info.webpage_url ?? url.trim(), quality, title: info.title, youtube_id: info.youtube_id,
         note: note.trim() || null, pipeline,
       })
-      if (out.existing && !out.job_id) setNotice('Already in the library — opening it.')
       nav(`/video/${out.video_id}`)
     } catch (e) {
       setError((e as Error).message)
@@ -56,7 +55,7 @@ export default function Ingest() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file || upload) return
-    setError(null); setNotice(null)
+    setError(null)
     setUpload({ name: file.name, pct: 0 })
     try {
       const r = await uploadVideo(file, note.trim(), pipeline, (pct) => setUpload({ name: file.name, pct }))
@@ -117,8 +116,11 @@ export default function Ingest() {
                 <option value="audio">Audio only (mp3)</option>
               </select>
               <button className="btn accent" onClick={() => void download()} disabled={starting}>
-                {info.existing_video_id ? 'Open' : 'Download'}
+                Download
               </button>
+              {info.existing_video_id && (
+                <Link className="btn" to={`/video/${info.existing_video_id}`}>Open existing</Link>
+              )}
             </div>
           </div>
         </div>
@@ -132,7 +134,6 @@ export default function Ingest() {
       </div>
       {upload && <div className="bar"><div className="bar-fill" style={{ width: `${upload.pct}%` }} /></div>}
       {error && <p className="job-error">{error}</p>}
-      {notice && <p className="muted small">{notice}</p>}
       <p className="muted small">Like someone else's edit? <Link to="/styles">Analyze a Short</Link> and turn it into a recipe.</p>
     </section>
   )

@@ -228,13 +228,18 @@ def finalize_import(dest: Path, tools: Tools, source: str | None = None) -> dict
 
 def allocate_folder(library_dir: Path, stem: str) -> Path:
     """One folder per video, like downloads; suffix on name collisions."""
-    folder = Path(library_dir) / stem
+    root = Path(library_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    folder = root / stem
     n = 2
-    while folder.exists():
-        folder = Path(library_dir) / f"{stem} ({n})"
-        n += 1
-    folder.mkdir(parents=True)
-    return folder
+    while True:
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            folder = root / f"{stem} ({n})"
+            n += 1
+        else:
+            return folder
 
 
 def safe_stem(name: str) -> str:

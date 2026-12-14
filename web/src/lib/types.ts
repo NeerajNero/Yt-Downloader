@@ -87,6 +87,7 @@ export interface LibraryVideo extends VideoBase {
 
 export interface VideoDetail extends VideoBase {
   url: string | null
+  enhancement_available: boolean
   assets: Asset[]
   clips: Clip[]
   jobs: Job[]

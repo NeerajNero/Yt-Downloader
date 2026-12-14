@@ -4,12 +4,14 @@ Personal tool for a gaming-Shorts YouTube editor. **v3 = one machine, one proces
 `run.bat` / `run.sh` starts a FastAPI app with an in-memory job queue and the React PWA; nothing else to
 run. No database, no Docker, no workers. The earlier multi-machine design (Postgres + Hasura + worker
 agents, tag `v2-multimachine`) was dropped on 2026-09-28 because the always-on brain wasn't wanted.
-Read PLAN.md for what exists, what is next and why.
+Read [AGENTS.md](AGENTS.md) for the shared repository conventions and [PLAN.md](PLAN.md) for the
+roadmap. The [YT Studio media skill](.agents/skills/yt-studio-media/SKILL.md) covers download and
+enhancement work.
 
 ## Machines
 
-- **Gaming PC** (Ryzen 5 3600, RX 6750 XT, Windows 11) — where the app runs. ffmpeg = Gyan full build
-  (`h264_amf` + libass), encoder auto-detected. OBS recordings live here too.
+- **Gaming PC** runs Windows 11 and has an RTX 5070 Ti with 16 GB of VRAM. The Gyan full FFmpeg
+  build provides libass. The app probes the available H.264 encoders at startup.
 - **NVIDIA laptop** (GTX 1650) — optional. Transcription is CPU faster-whisper on the PC by default;
   a remote transcribe helper on the laptop is a possible later addition (not built).
 - **Dev machine** — this Mac (`h264_videotoolbox`, `ffmpeg-full` from Homebrew).
@@ -22,7 +24,7 @@ studio/            the app (python -m studio)
   config.py        .env → Settings; ffmpeg + encoder auto-detect
   library.py       library-relative paths, sidecar layout, assets = files on disk
   store.py         JSON state: <library>/.ytstudio/{videos,recipes,styles}.json + <stem>.clips.json
-  queue.py         in-memory job queue, heavy (ffmpeg/whisper, 1 at a time) + light lanes
+  queue.py         in-memory queue with heavy, light, preview and enhancement lanes
   jobs/            adapters: payload → studio.core function → files + store updates
                    (dialogue = speech lines from the transcript; tags = Gemini shot labels per scene;
                    beats = beat grid for one music track, light lane, keeps drop_s_manual across re-runs)
@@ -82,6 +84,9 @@ docs/PLAYBOOK.md   the Shorts rules the Phase 1 features implement (peak, drop, 
 - Previews (`studio/preview.py`, `jobs/preview.py`): the render payload at 540 px, fps ≤ 30, `proxy`
   profile, no loudnorm, on its own queue lane, cached under `work/preview/<video_id>/<hash>.mp4`
   (LRU of 30). Never an asset, never on a clip row.
+- Local enhancement runs one Real-ESRGAN job at a time. It publishes a matched Lanczos reference
+  and enhanced clip under `enhanced/<key>/`. See [the enhancement guide](docs/ENHANCEMENT.md) for
+  the standalone SeedVR2 trial.
 - Payloads validated by `studio/schemas.py` (render payload rejects unknown keys).
 - Frontend: `usePoll(url)` for reads; every mutation in `web/src/lib/api.ts` calls `invalidate()`.
   Types in `web/src/lib/types.ts` mirror `studio/routes/state.py`.

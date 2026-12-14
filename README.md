@@ -15,10 +15,11 @@ run.bat           # Windows
 ```
 
 First run creates `venv/`, installs Python packages, builds `web/`, then opens
-`http://127.0.0.1:8765`. Every later run just starts the app.
+`http://127.0.0.1:8765`. After pulling changes to the web app, run `npm run build` from
+`web/` and restart YT Studio. The launchers reuse an existing build.
 
-Settings go in `.env` (copy `.env.example`): library folder, port, `GEMINI_API_KEY` for the AI
-features, Whisper model, encoder override. Nothing else to configure.
+Copy [`.env.example`](.env.example) to `.env` to configure the library folder, port, Whisper
+model, encoder, or optional Gemini and local enhancement features.
 
 Your library is `downloads/` (or `LIBRARY_DIR`): one folder per video with the source, its sidecars
 (transcript, scenes, captions, plan, clips) and a `shorts/` folder of renders. Copy a folder from
@@ -39,15 +40,39 @@ those folders plus `<library>/.ytstudio/` — no database.
   (title / description / hashtags) ready to paste.
 - **Styles**: paste a Short you like; the app measures it and has Gemini break the edit down into a
   recipe plus DaVinci Resolve notes.
-- **Tools**: shred into shots along scene cuts, remove silences, FCPXML timeline for Resolve.
-- **Jobs**: live progress, cancel, retry. ffmpeg / whisper jobs run one at a time; downloads and
-  Gemini calls alongside. Jobs are forgotten when the app closes.
+- **Tools** includes local video enhancement, scene-based shot cutting, silence removal and
+  FCPXML export for Resolve.
+- **Jobs** shows live progress and offers cancel and retry. Downloads, draft previews and local
+  enhancement have separate queue lanes. The app clears job history on exit.
 
-Phone use: see `docs/PHONE.md`. Architecture and roadmap: `PLAN.md`. For Claude Code: `CLAUDE.md`.
+See [phone setup](docs/PHONE.md), the [roadmap](PLAN.md), and the [repository agent guide](AGENTS.md).
 
-## When downloads break
+## Local video enhancement
 
-YouTube changes often. Symptoms: 403s, "Sign in to confirm you're not a bot", missing formats.
+Open a video and go to **Tools → Enhance video**. Select 1–30 seconds of SDR footage up to
+1080p. The app renders two clips at the same resolution and frame rate: standard Lanczos scaling
+and Real-ESRGAN enhancement. Switch between them at the same playback position or download the
+enhanced clip. Both clips are saved under the video's `enhanced/` folder.
+
+Install the [portable Real-ESRGAN Vulkan release](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
+by extracting it to `work/tools/realesrgan/` with the executable and `models/` folder side by side.
+If you already have the CLI installed elsewhere, set `REALESRGAN_PATH` to the executable in `.env`.
+**Cinematic** combines the 2× video model with a stronger SDR look. **Detail recovery** uses the
+slower 4× general-purpose model. **Fast cleanup** applies the 2× video model with a lighter look.
+The output fits in a 1080p frame and carries the selected audio. The comparison uses a shared
+constant frame rate based on the source.
+
+See the [enhancement guide](docs/ENHANCEMENT.md) for a quick test and the standalone SeedVR2 7B
+benchmark on an RTX 5070 Ti.
+
+## Download quality and troubleshooting
+
+The quality menu lists the resolutions yt-dlp detects for the exact upload. A numeric selection
+sets an upper limit, so check the downloaded file's dimensions if a particular resolution
+matters. Two uploads of the same trailer can offer different resolutions.
+
+For 403 errors, sign-in prompts, or missing formats, check your installed yt-dlp version and
+JavaScript runtime. See the [yt-dlp EJS setup guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
 
 ```sh
 venv/bin/pip install -U --pre yt-dlp        # Windows: venv\Scripts\pip install -U --pre yt-dlp
@@ -69,15 +94,31 @@ project folder (or set `COOKIES_FILE`).
 | `<title>_edit.mp4` / `_tight.mp4` | preview/edit copy, silences removed |
 | `shorts/*.mp4` | renders (name encodes range + settings) |
 | `clips/` + `clippack.json` | shredded shots |
+| `<title>.enhancement.json` + `enhanced/<key>/` | latest enhancement reference and saved A/B comparisons |
 
 Library-level: `.ytstudio/` (index, recipes, styles), `.music/`, `.overlays/`, `.refs/` (style
 references), `.cache/`.
 
 ## Tests
 
+From the project root on Windows:
+
+```powershell
+.\venv\Scripts\python.exe -m pip install pytest httpx
+.\venv\Scripts\python.exe -m pytest studio/tests -q
+cd web
+npm.cmd ci
+npm.cmd run build
+```
+
+From the project root on macOS or Linux:
+
 ```sh
-venv/bin/pip install pytest httpx && venv/bin/python -m pytest studio/tests -q
-cd web && npm run typecheck
+venv/bin/python -m pip install pytest httpx
+venv/bin/python -m pytest studio/tests -q
+cd web
+npm ci
+npm run build
 ```
 
 ## Older versions

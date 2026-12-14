@@ -56,6 +56,7 @@ def video_detail(video_id: str):
         "assets": app.store.assets(v),
         "clips": app.store.clips_for(video_id),
         "jobs": [job_view(j) for j in app.queue.for_video(video_id)][:30],
+        "enhancement_available": app.settings.realesrgan is not None,
     }
 
 

@@ -45,6 +45,7 @@ SIDECAR_SUFFIX = {
     "dialogue": ".dialogue.json",
     "tags": ".tags.json",
     "clips": ".clips.json",
+    "enhancement": ".enhancement.json",
 }
 # asset kind -> how to find it next to <stem>. None = handled specially below.
 ASSET_FILES = {
@@ -60,6 +61,7 @@ ASSET_FILES = {
     "edit_copy": "{stem}_edit.mp4",
     "tight": "{stem}_tight.mp4",
     "clip_pack": "clips/clippack.json",
+    "enhancement": "{stem}.enhancement.json",
 }
 
 
@@ -98,7 +100,7 @@ def summarize_asset(kind: str, obj: dict) -> dict | None:
             counts[sh.get("kind", "other")] = counts.get(sh.get("kind", "other"), 0) + 1
         return {"shots": len(shots), "closeups": sum(1 for sh in shots if sh.get("closeup")),
                 "dialogue": sum(1 for sh in shots if sh.get("dialogue")), "kinds": counts, "model": obj.get("model")}
-    if kind in ("borders", "plan"):
+    if kind in ("borders", "plan", "enhancement"):
         return obj
     return None
 
@@ -268,12 +270,17 @@ class Library:
                 info = json.loads(info_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            media = [f for f in folder.iterdir()
-                     if f.suffix.lower() in MEDIA_EXTS and not f.stem.endswith(("_edit", "_tight"))]
-            if not media:
+            stem = info_path.name.removesuffix(".info.json")
+            try:
+                files = [f for f in folder.iterdir() if f.is_file()]
+                media = [f for f in files if f.suffix.lower() in MEDIA_EXTS
+                         and (f.stem == stem or not f.stem.endswith(("_edit", "_tight")))]
+                if not media:
+                    continue
+                main = max(media, key=lambda f: (f.stem == stem, f.stat().st_size))
+            except FileNotFoundError:
                 continue
-            main = max(media, key=lambda f: f.stat().st_size)
-            thumb = next((f for f in sorted(folder.iterdir()) if f.suffix.lower() in IMAGE_EXTS), None)
+            thumb = next((f for f in sorted(files) if f.suffix.lower() in IMAGE_EXTS), None)
             yield info, main, thumb, folder
 
 

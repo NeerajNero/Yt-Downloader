@@ -182,4 +182,4 @@ class Tools:
             raise Cancelled()
         if code != 0:
             tail = "".join(stderr_lines).strip()
-            raise RuntimeError(tail[-800:] or f"ffmpeg exited with code {code}")
+            raise RuntimeError(tail[-800:] or f"{Path(cmd[0]).name} exited with code {code}")

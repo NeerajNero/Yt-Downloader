@@ -99,12 +99,12 @@ def test_preview_api_supersedes_caches_and_streams(client: TestClient, monkeypat
     release = threading.Event()
 
     def slow_export(src, out, s, tools, encoder, report, should_cancel, **kw):
+        Path(out).write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
         starts.append(Path(out).name)
         while not should_cancel() and not release.is_set():
             time.sleep(0.02)
         if should_cancel():
             raise Cancelled()
-        Path(out).write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
         return out
 
     monkeypatch.setattr("studio.jobs.preview.core.run_export", slow_export)
@@ -116,7 +116,8 @@ def test_preview_api_supersedes_caches_and_streams(client: TestClient, monkeypat
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline and len(starts) < 1:
         time.sleep(0.02)
-    assert starts == [f"{r1['hash']}.mp4"]
+    assert len(starts) == 1 and r1["hash"] in starts[0]
+    assert client.get(r1["url"]).status_code == 404
     # a new preview for the same video cancels the running one
     r2 = client.post(f"/api/videos/{vid}/preview", json={"payload": {"start": 0, "end": 4}}).json()
     assert r2["superseded"] == 1 and r2["hash"] != r1["hash"]
@@ -130,6 +131,7 @@ def test_preview_api_supersedes_caches_and_streams(client: TestClient, monkeypat
     # the file exists under work/preview, counts as nothing in the library, and a cache hit needs no job
     f = app.lib.work_dir / "preview" / vid / f"{r2['hash']}.mp4"
     assert f.is_file() and [a["kind"] for a in app.store.assets(app.store.get_video(vid))] == []
+    assert list(f.parent.iterdir()) == [f]
     app.store.reconcile()
     assert f.is_file()
     r3 = client.post(f"/api/videos/{vid}/preview", json={"payload": {"start": 0, "end": 4}}).json()

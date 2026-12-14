@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { timelineUrl } from '../../../lib/api'
 import type { Job, VideoDetail as Video } from '../../../lib/types'
+import Enhance from '../Enhance'
 
 interface Props {
   video: Video
   range: { start: number; end: number }
+  onRange: (range: { start: number; end: number }) => void
   active: (type: string) => Job | undefined
   run: (type: string, payload?: Record<string, unknown>, okMsg?: string) => void
   onRemove: () => void
 }
 
-/** Rarely used: shredding, silence removal, Resolve hand-off, removal. */
-export default function ToolsSection({ video, range, active, run, onRemove }: Props) {
+export default function ToolsSection({ video, range, onRange, active, run, onRemove }: Props) {
   const [clipMax, setClipMax] = useState(3)
   const [scope, setScope] = useState<'whole' | 'range'>('whole')
   const ready = video.status === 'ready'
@@ -20,6 +21,7 @@ export default function ToolsSection({ video, range, active, run, onRemove }: Pr
   const packing = active('clippack'); const tightening = active('tighten')
   return (
     <div className="stack">
+      <Enhance video={video} range={range} onRange={onRange} active={active('enhance')} />
       <div className="step">
         <div className="stack grow" style={{ gap: 4 }}>
           <strong>Cut into shots</strong>

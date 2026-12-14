@@ -1,7 +1,7 @@
 // Live data without websockets: every screen polls its endpoint once a second
 // (slower when the tab is hidden), and any mutation calls invalidate() so all
 // pollers refetch straight away.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const listeners = new Set<() => void>()
 
@@ -9,8 +9,8 @@ export function invalidate() {
   listeners.forEach((l) => l())
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url, { cache: 'no-store' })
+async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const r = await fetch(url, { cache: 'no-store', signal })
   if (!r.ok) {
     let msg = `${r.status} ${r.statusText}`
     try { msg = (await r.json()).detail ?? msg } catch { /* not json */ }
@@ -25,43 +25,42 @@ export function usePoll<T>(url: string | null, intervalMs = 1000): Polled<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(Boolean(url))
-  const timer = useRef<number | null>(null)
-  const inflight = useRef(false)
-  const alive = useRef(true)
-
   useEffect(() => {
-    alive.current = true
     setData(null); setError(null); setLoading(Boolean(url))
     if (!url) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number | undefined
+    let inflight = false
     const tick = async () => {
-      if (inflight.current) return
-      inflight.current = true
+      if (inflight) return
+      window.clearTimeout(timer)
+      inflight = true
       try {
-        const next = await getJson<T>(url)
-        if (!alive.current) return
+        const next = await getJson<T>(url, signal)
+        if (signal.aborted) return
         setData((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
         setError(null)
       } catch (e) {
-        if (alive.current) setError((e as Error).message)
+        if (!signal.aborted) setError((e as Error).message)
       } finally {
-        inflight.current = false
-        if (alive.current) setLoading(false)
+        inflight = false
+        if (!signal.aborted) {
+          setLoading(false)
+          const delay = document.hidden ? Math.max(intervalMs, 5000) : intervalMs
+          timer = window.setTimeout(now, delay)
+        }
       }
     }
-    const schedule = () => {
-      if (timer.current) window.clearTimeout(timer.current)
-      const delay = document.hidden ? Math.max(intervalMs, 5000) : intervalMs
-      timer.current = window.setTimeout(async () => { await tick(); if (alive.current) schedule() }, delay)
-    }
-    const now = () => { void tick().then(() => alive.current && schedule()) }
-    void tick().then(() => alive.current && schedule())
+    const now = () => { void tick() }
+    now()
     listeners.add(now)
     document.addEventListener('visibilitychange', now)
     return () => {
-      alive.current = false
+      controller.abort()
       listeners.delete(now)
       document.removeEventListener('visibilitychange', now)
-      if (timer.current) window.clearTimeout(timer.current)
+      window.clearTimeout(timer)
     }
   }, [url, intervalMs])
 

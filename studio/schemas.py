@@ -37,6 +37,24 @@ class ConvertPayload(BaseModel):
     pass
 
 
+ENHANCEMENT_MAX_SECONDS = 30
+
+
+class EnhancePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    preset: Literal["fast", "cinematic", "detail"] = "fast"
+
+    @model_validator(mode="after")
+    def _range(self):
+        duration = self.end - self.start
+        if not 1 <= duration <= ENHANCEMENT_MAX_SECONDS:
+            raise ValueError(f"Select between 1 and {ENHANCEMENT_MAX_SECONDS} seconds to enhance.")
+        return self
+
+
 class Watermark(BaseModel):
     file: str                       # image in <library>/.overlays/
     position: Literal["top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center"] = "top_right"
@@ -298,6 +316,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
     "scenes": ScenesPayload,
     "borders": BordersPayload,
     "convert": ConvertPayload,
+    "enhance": EnhancePayload,
     "render": RenderPayload,
     "clippack": ClipPackPayload,
     "tighten": TightenPayload,
@@ -313,7 +332,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
 
 # Job types that need a video_id.
 NEEDS_VIDEO = {"transcribe", "scenes", "borders", "convert", "render", "clippack",
-               "tighten", "suggest", "postkit", "plan", "dialogue", "tags", "preview"}
+               "tighten", "suggest", "postkit", "plan", "dialogue", "tags", "preview", "enhance"}
 
 
 def _explain(e: ValidationError) -> str:

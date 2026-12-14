@@ -35,8 +35,11 @@ def probe(body: ProbeIn):
                                ffmpeg_dir=app.tools.ffmpeg_dir)
     except Exception as e:  # noqa: BLE001
         raise fail(f"Could not read that link: {str(e)[:300]}")
-    existing = app.store.find_video(youtube_id=info["youtube_id"]) if info.get("youtube_id") else None
-    return {**info, "existing_video_id": existing["id"] if existing and existing.get("storage_path") else None}
+    yt_id = info.get("youtube_id")
+    existing = next((v for v in app.store.list_videos()
+                     if yt_id and v.get("youtube_id") == yt_id and v["status"] == "ready"
+                     and v.get("storage_path") and (app.lib.root / v["storage_path"]).is_file()), None)
+    return {**info, "existing_video_id": existing["id"] if existing else None}
 
 
 class DownloadIn(BaseModel):
@@ -54,25 +57,23 @@ def start_download(body: DownloadIn):
     url = body.url.strip()
     if not url:
         raise fail("A link is required.")
-    if not re.fullmatch(r"best|audio|hdr|\d{3,4}", body.quality):
+    if not re.fullmatch(r"best|audio|hdr|[1-9][0-9]{1,3}", body.quality):
         raise fail("Unknown quality.")
     if body.pipeline not in ("none", "prepare", "shorts"):
         raise fail("Pipeline must be none, prepare or shorts.")
     note = (body.note or "").strip() or None
     title = (body.title or "").strip() or url
-    video = app.store.find_video(youtube_id=body.youtube_id) if body.youtube_id else None
-    if video and video.get("storage_path"):
-        app.store.update_video(video["id"], note=note or video.get("note"), pipeline=body.pipeline)
-        return {"video_id": video["id"], "job_id": None, "existing": True}
-    if video:
-        app.store.update_video(video["id"], title=title, url=url, note=note, pipeline=body.pipeline, status="new")
-    else:
-        video = app.store.add_video(source="youtube", youtube_id=body.youtube_id, url=url, title=title,
-                                    note=note, pipeline=body.pipeline)
-    active = app.queue.active("download", video_id=video["id"])
-    if active:
-        return {"video_id": video["id"], "job_id": active["id"], "existing": True}
-    job = app.queue.enqueue("download", video_id=video["id"], payload={"url": url, "quality": body.quality}, priority=50)
+    with app.store.lock:
+        video = app.store.find_pending_video(body.youtube_id) if body.youtube_id else None
+        if video:
+            active = app.queue.active("download", video_id=video["id"])
+            if active:
+                return {"video_id": video["id"], "job_id": active["id"], "existing": True}
+            app.store.update_video(video["id"], title=title, url=url, note=note, pipeline=body.pipeline, status="new")
+        else:
+            video = app.store.add_video(source="youtube", youtube_id=body.youtube_id, url=url, title=title,
+                                        note=note, pipeline=body.pipeline)
+        job = app.queue.enqueue("download", video_id=video["id"], payload={"url": url, "quality": body.quality}, priority=50)
     return {"video_id": video["id"], "job_id": job["id"], "existing": False}
 
 
@@ -100,6 +101,8 @@ def enqueue_job(body: EnqueueIn):
             raise fail("That video has no file yet — download it first.")
         if v.get("status") == "missing":
             raise fail("The video file is missing on disk.")
+    if body.type == "enhance" and app.settings.realesrgan is None:
+        raise fail("Real-ESRGAN is unavailable. Set REALESRGAN_PATH to the Vulkan executable.")
     if body.type == "render":
         dup = app.queue.active("render", clip_id=body.clip_id) if body.clip_id else None
     else:

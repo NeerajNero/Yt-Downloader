@@ -5,27 +5,25 @@ setlocal
 cd /d "%~dp0"
 
 rem --- Python env --------------------------------------------------------------
-if not exist venv\Scripts\python.exe (
-  set "PY_CMD="
-  py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-  if not errorlevel 1 (
-    set "PY_CMD=py -3"
-  ) else (
-    where python >nul 2>nul
-    if not errorlevel 1 (
-      python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-      if not errorlevel 1 set "PY_CMD=python"
-    )
-  )
-  if "%PY_CMD%"=="" (
-    echo error: Python 3.11+ required. Install with: winget install Python.Python.3.12
-    echo        Then reopen the terminal and run run.bat again.
-    exit /b 1
-  )
-  echo Creating venv...
-  %PY_CMD% -m venv venv
-  if errorlevel 1 exit /b 1
+if exist venv\Scripts\python.exe goto :python_ready
+
+set "PY_CMD="
+py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+if not errorlevel 1 set "PY_CMD=py -3"
+if not defined PY_CMD (
+  python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+  if not errorlevel 1 set "PY_CMD=python"
 )
+if not defined PY_CMD (
+  echo error: Python 3.11+ required. Install with: winget install Python.Python.3.12
+  echo        Then reopen the terminal and run run.bat again.
+  exit /b 1
+)
+echo Creating venv...
+%PY_CMD% -m venv venv
+if errorlevel 1 exit /b 1
+
+:python_ready
 
 rem --- ffmpeg ------------------------------------------------------------------
 rem The app also auto-finds WinGet's install, so only warn if truly absent.

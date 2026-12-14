@@ -100,6 +100,18 @@ class Settings:
     heavy_workers: int
     light_workers: int
     import_presets: bool = True
+    realesrgan_path: Path | None = None
+
+    @property
+    def realesrgan(self) -> Path | None:
+        if self.realesrgan_path is not None:
+            return self.realesrgan_path if self.realesrgan_path.is_file() else None
+        name = "realesrgan-ncnn-vulkan.exe" if sys.platform == "win32" else "realesrgan-ncnn-vulkan"
+        bundled = self.work_dir / "tools" / "realesrgan" / name
+        if bundled.is_file():
+            return bundled.resolve()
+        installed = shutil.which(name)
+        return Path(installed).resolve() if installed else None
 
     @property
     def tools(self) -> Tools:
@@ -138,4 +150,5 @@ def load_settings() -> Settings:
         open_browser=_truthy(env("OPEN_BROWSER"), True),
         heavy_workers=max(1, int(env("HEAVY_JOBS") or 1)),
         light_workers=max(1, int(env("LIGHT_JOBS") or 2)),
+        realesrgan_path=_path(env("REALESRGAN_PATH"), "") if env("REALESRGAN_PATH") else None,
     )

@@ -27,8 +27,13 @@ def handle(ctx: JobContext) -> dict:
     src = ctx.source_file(video)
     pl.path.parent.mkdir(parents=True, exist_ok=True)
     ctx.report(None, "rendering preview")
-    core.run_export(src, pl.path, settings, ctx.tools, ctx.encoder, ctx.report, ctx.should_cancel,
-                    music_drop_s=pl.music_drop_s, preview=True, **inputs)
+    draft = pl.path.with_name(f".{pl.hash}.{ctx.id}.mp4")
+    try:
+        core.run_export(src, draft, settings, ctx.tools, ctx.encoder, ctx.report, ctx.should_cancel,
+                        music_drop_s=pl.music_drop_s, preview=True, **inputs)
+        draft.replace(pl.path)
+    finally:
+        draft.unlink(missing_ok=True)
     music = core.music_plan(settings, pl.music_drop_s, has_music=inputs["music_path"] is not None)
     out = {"url": pl.url, "hash": pl.hash, "cached": False, "encoder": ctx.encoder, "evicted": len(evicted)}
     for key, notes in (("audio_notes", core.audio_notes(settings)), ("motion_notes", core.motion_notes(settings))):

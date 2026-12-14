@@ -7,10 +7,12 @@ thumbnail sidecars — the same layout the v1 importer indexes.
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 
 from .errors import Cancelled
 from .ffmpeg import Report, ShouldCancel
+from .media import allocate_folder
 
 QUALITIES = ("best", "audio", "hdr")  # or a height like "1080"
 
@@ -95,10 +97,12 @@ def download(url: str, quality: str, library_dir: Path, report: Report, should_c
     if mp4 and quality not in ("audio",):
         h = int(quality) if quality.isdigit() else 1080
         fmt = f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/b[height<={h}][ext=mp4]/bv*[height<={h}]+ba/b[height<={h}]"
+    library_dir = Path(library_dir)
+    library_dir.mkdir(parents=True, exist_ok=True)
     opts = {
         **_base_opts(cookiefile, ffmpeg_dir),
         "format": fmt,
-        "outtmpl": str(Path(library_dir) / "%(title)s" / "%(title)s.%(ext)s"),
+        "outtmpl": "%(title)s.%(ext)s",
         "writeinfojson": True,
         "writethumbnail": True,
         "windowsfilenames": True,
@@ -113,29 +117,53 @@ def download(url: str, quality: str, library_dir: Path, report: Report, should_c
     else:
         opts["merge_output_format"] = "mp4" if mp4 else "mkv"
 
-    report(None, "starting")
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-    except Cancelled:
-        raise
-    except Exception as exc:  # yt-dlp wraps our Cancelled in DownloadError sometimes
+    with tempfile.TemporaryDirectory(prefix=".dl-", dir=library_dir) as staging:
+        stage = Path(staging)
+        opts["paths"] = {"home": str(stage)}
+        report(None, "starting")
+        try:
+            if should_cancel():
+                raise Cancelled()
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except Cancelled:
+            raise
+        except Exception as exc:  # yt-dlp wraps our Cancelled in DownloadError sometimes
+            if should_cancel():
+                raise Cancelled() from exc
+            raise RuntimeError(str(exc)) from exc
+
+        downloads = info.get("requested_downloads") or []
+        filepath = Path(downloads[0]["filepath"]) if downloads and downloads[0].get("filepath") else None
+        if filepath is not None and quality == "audio":
+            mp3 = filepath.with_suffix(".mp3")
+            if mp3.is_file():
+                filepath = mp3
+        if filepath is None or not filepath.is_file():
+            raise RuntimeError("yt-dlp finished but no output file was reported")
         if should_cancel():
-            raise Cancelled() from exc
-        raise RuntimeError(str(exc)) from exc
+            raise Cancelled()
 
-    downloads = info.get("requested_downloads") or []
-    filepath = Path(downloads[0]["filepath"]) if downloads and downloads[0].get("filepath") else None
-    if filepath is None or not filepath.is_file():
-        raise RuntimeError("yt-dlp finished but no output file was reported")
-    if quality == "audio":  # post-processed to mp3
-        mp3 = filepath.with_suffix(".mp3")
-        if mp3.is_file():
-            filepath = mp3
+        stem = filepath.stem
+        info_json = stage / f"{stem}.info.json"
+        if not info_json.is_file():
+            info_json = next((f for f in sorted(stage.iterdir()) if f.name.endswith(".info.json")), info_json)
 
-    folder = filepath.parent
-    thumb = next((f for f in sorted(folder.iterdir())
-                  if f.suffix.lower() in {".webp", ".jpg", ".jpeg", ".png"}), None)
+        thumb = next((f for f in sorted(stage.iterdir())
+                      if f.suffix.lower() in {".webp", ".jpg", ".jpeg", ".png"}), None)
+        folder = allocate_folder(library_dir, stem)
+        try:
+            final_file = folder / f"{folder.name}{filepath.suffix}"
+            final_thumb = folder / f"{folder.name}{thumb.suffix}" if thumb else None
+            if info_json.is_file():
+                info_json.replace(folder / f"{folder.name}.info.json")
+            if thumb is not None and final_thumb is not None:
+                thumb.replace(final_thumb)
+            filepath.replace(final_file)
+        except OSError:
+            cleanup_partial(folder)
+            raise
+
     pruned = {k: info.get(k) for k in (
         "id", "title", "uploader", "channel", "channel_id", "duration", "width", "height",
         "vcodec", "fps", "ext", "webpage_url", "thumbnail", "upload_date", "description",
@@ -143,7 +171,7 @@ def download(url: str, quality: str, library_dir: Path, report: Report, should_c
     ) if info.get(k) is not None}
     if isinstance(pruned.get("description"), str):
         pruned["description"] = pruned["description"][:2000]
-    return {"info": pruned, "filepath": filepath, "folder": folder, "thumb": thumb}
+    return {"info": pruned, "filepath": final_file, "folder": folder, "thumb": final_thumb}
 
 
 def cleanup_partial(folder: Path) -> None:

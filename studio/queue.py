@@ -8,6 +8,7 @@ draft preview never waits behind a full render:
   heavy   : render, convert, clippack, tighten, transcribe, scenes, borders
   light   : download, suggest, postkit, plan, style, dialogue, tags, beats, noop
   preview : preview (one worker)
+  enhance : enhance (one GPU worker)
 
 Statuses: queued → running → done | error | cancelled. Cancel a running job =
 status 'cancel_requested'; the handler's should_cancel() notices and it flips
@@ -30,6 +31,7 @@ log = logging.getLogger("queue")
 
 HEAVY = {"render", "convert", "clippack", "tighten", "transcribe", "scenes", "borders"}
 PREVIEW = {"preview"}
+ENHANCEMENT = {"enhance"}
 ACTIVE = ("queued", "running", "cancel_requested")
 FINISHED = ("done", "error", "cancelled")
 
@@ -58,9 +60,10 @@ class JobQueue:
         for i in range(self.heavy_workers):
             self._spawn(f"heavy-{i}", lambda t: t in HEAVY)
         for i in range(self.light_workers):
-            self._spawn(f"light-{i}", lambda t: t not in HEAVY and t not in PREVIEW)
+            self._spawn(f"light-{i}", lambda t: t not in HEAVY | PREVIEW | ENHANCEMENT)
         for i in range(self.preview_workers):
             self._spawn(f"preview-{i}", lambda t: t in PREVIEW)
+        self._spawn("enhance", lambda t: t in ENHANCEMENT)
 
     def _spawn(self, name: str, accepts: Callable[[str], bool]) -> None:
         t = threading.Thread(target=self._loop, args=(accepts,), name=name, daemon=True)

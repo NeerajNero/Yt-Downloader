@@ -172,6 +172,14 @@ class Store:
                     return v
         return None
 
+    def find_pending_video(self, youtube_id: str) -> dict | None:
+        """Find a record for `youtube_id` that does not yet have a file on disk."""
+        with self.lock:
+            for v in self.videos.values():
+                if v.get("youtube_id") == youtube_id and not v.get("storage_path"):
+                    return v
+        return None
+
     def add_video(self, **fields) -> dict:
         video = {
             "id": _new_id(), "source": "youtube", "youtube_id": None, "url": None, "title": "",
@@ -371,17 +379,28 @@ class Store:
         refresh sizes, and flag videos whose file went away."""
         added = missing = 0
         with self.lock:
-            seen: set[str] = set()
-            for info, main, thumb, folder in self.lib.scan_folders():
+            downloading = {v.get("youtube_id") for v in self.videos.values() if v["status"] == "downloading"}
+            for info, main, thumb, _ in self.lib.scan_folders():
                 rel = self.lib.relative(main)
-                seen.add(rel)
                 if rel in self.hidden:
                     continue
                 yt_id = info.get("id") if (info.get("extractor_key") or "").lower().startswith("youtube") else None
-                video = self.find_video(youtube_id=yt_id) if yt_id else None
-                if video is None:
-                    video = self.find_video(storage_path=rel)
-                size = main.stat().st_size
+                video = self.find_video(storage_path=rel)
+                if video is None and yt_id:
+                    # The download job will register its own path once it has probed the file.
+                    if yt_id in downloading:
+                        continue
+                    video = next(
+                        (v for v in self.videos.values()
+                         if v.get("youtube_id") == yt_id and v.get("storage_path")
+                         and Path(v["storage_path"]).name == main.name
+                         and not (self.lib.root / v["storage_path"]).is_file()),
+                        None,
+                    )
+                try:
+                    size = main.stat().st_size
+                except FileNotFoundError:
+                    continue
                 thumb_rel = self.lib.relative(thumb) if thumb else None
                 if video is None:
                     meta = {k: info[k] for k in META_KEYS if k in info}
@@ -404,8 +423,9 @@ class Store:
                         changed["size_bytes"] = size
                     if thumb_rel and video.get("thumb_path") != thumb_rel:
                         changed["thumb_path"] = thumb_rel
-                    if video.get("status") == "missing":
+                    if video.get("status") == "missing" or "storage_path" in changed:
                         changed["status"] = "ready"
+                        self.invalidate_assets(video["id"])
                     if changed:
                         video.update(changed)
             for video in self.videos.values():

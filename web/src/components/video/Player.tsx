@@ -33,6 +33,7 @@ interface Props {
   nowTime: number
   onTime: (t: number) => void
   onError: () => void
+  onLoaded?: () => void
   captions: { enabled: boolean; source: 'auto' | 'manual'; pos: string; style: string }
   transcript: Transcript | null
   manual: ManualCaptions | null
@@ -45,7 +46,7 @@ interface Props {
    *  `url` instead of the source and every overlay is hidden (they are burned in). Time is reported
    *  through `toSource` so the timeline and markers stay in source seconds. */
   preview?: { url: string | null; mode: 'source' | 'preview'; onMode: (m: 'source' | 'preview') => void; pending: boolean; stale: boolean
-              toSource: (t: number) => number; onLoaded?: () => void; message?: string | null } | null
+              toSource: (t: number) => number; message?: string | null } | null
 }
 
 /** The off-limits bands and the subject zone, in percent of whatever box they sit in. */
@@ -139,7 +140,7 @@ export function cropWindow(c: CropProps, W: number, H: number) {
 }
 
 const Player = forwardRef<HTMLVideoElement, Props>(function Player(
-  { src, nowTime, onTime, onError, captions, transcript, manual, big, crop, frame, safeArea, captionPreview, preview }, ref,
+  { src, nowTime, onTime, onError, onLoaded, captions, transcript, manual, big, crop, frame, safeArea, captionPreview, preview }, ref,
 ) {
   const inPreview = Boolean(preview && preview.mode === 'preview' && preview.url)
   const playSrc = inPreview ? preview!.url : src
@@ -257,7 +258,7 @@ const Player = forwardRef<HTMLVideoElement, Props>(function Player(
         {playSrc ? (
           <video ref={setRefs} className={`player-video ${big ? 'big' : ''}`} src={playSrc} controls={!crop} playsInline preload="metadata"
                  onTimeUpdate={(e) => onTime(inPreview ? preview!.toSource(e.currentTarget.currentTime) : e.currentTarget.currentTime)}
-                 onLoadedMetadata={() => { if (inPreview) preview!.onLoaded?.() }} onError={onError} />
+                 onLoadedMetadata={onLoaded} onError={onError} />
         ) : (
           <div className="player-video player-empty muted">No file yet</div>
         )}

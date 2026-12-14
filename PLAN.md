@@ -26,6 +26,16 @@ plan, style clone, review flow, the redesigned video page) — and throws away t
 
 The old code is at git tag `v2-multimachine` (and `v1-last` for the original app).
 
+## Local enhancement update (2026-12-14)
+
+**Tools → Enhance video** now processes short SDR ranges with Real-ESRGAN. The app saves both
+versions for a synchronized A/B comparison and gives enhancement its own single-worker lane.
+
+The standalone SeedVR2 7B Q4 trial completed a 30-frame 1080p upscale on the RTX 5070 Ti.
+The test took about 148 seconds and peaked at 14.6 GiB of total VRAM use. Longer-clip timing and
+temporal quality still need testing before integrating SeedVR2 as a queued preset.
+See the [enhancement guide](docs/ENHANCEMENT.md).
+
 ## How it is used
 
 1. `run.bat` on the gaming PC. Browser opens at `http://127.0.0.1:8765`.

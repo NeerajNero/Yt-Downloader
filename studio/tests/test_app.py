@@ -4,6 +4,7 @@ ffmpeg needed (noop jobs; media files are stand-ins)."""
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -92,6 +93,22 @@ def test_store_indexes_disk_and_persists(tmp_path):
     assert store2.reconcile()["missing"] == 1
 
 
+def test_rescan_keeps_separate_downloads_and_matches_source_to_sidecar(tmp_path):
+    lib = Library(tmp_path / "lib", tmp_path / "work")
+    original = _fake_video(lib.root, "Game_edit")
+    (original.parent / "Other movie.mp4").write_bytes(b"x" * 2000)
+    second = _fake_video(lib.root, "Game (2)")
+    store = Store(lib)
+    pending = store.add_video(youtube_id="abc123def45")
+
+    assert store.reconcile()["added"] == 2
+    assert {v["storage_path"] for v in store.list_videos() if v["status"] == "ready"} == {
+        lib.relative(original), lib.relative(second),
+    }
+    assert store.get_video(pending["id"])["storage_path"] is None
+    assert store.reconcile()["added"] == 0
+
+
 # ---- queue --------------------------------------------------------------------------------
 
 def test_queue_runs_cancels_and_retries():
@@ -145,6 +162,104 @@ def test_queue_runs_cancels_and_retries():
 
 
 # ---- api + pipeline ---------------------------------------------------------------------------
+
+def test_audio_download_keeps_existing_copy_and_survives_rescan(client, monkeypatch):
+    app = context.app
+    original = app.store.list_videos()[0]
+    reach_probe = threading.Event()
+    release_probe = threading.Event()
+
+    def fake_extract(ydl, url, download):
+        assert download
+        info = {"id": original["youtube_id"], "title": original["title"], "extractor_key": "Youtube",
+                "webpage_url": url, "ext": "m4a"}
+        before_conversion = Path(ydl.prepare_filename(info))
+        before_conversion.with_suffix(".mp3").write_bytes(b"mp3")
+        before_conversion.with_suffix(".info.json").write_text(json.dumps(info), encoding="utf-8")
+        before_conversion.with_suffix(".webp").write_bytes(b"thumb")
+        return {**info, "requested_downloads": [{"filepath": str(before_conversion)}]}
+
+    def fake_probe(tools, path):
+        reach_probe.set()
+        assert release_probe.wait(5)
+        return {"duration": 30, "width": None, "height": None, "vcodec": None, "size": path.stat().st_size}
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL.extract_info", fake_extract)
+    monkeypatch.setattr("studio.core.ffmpeg.Tools.probe_local", fake_probe)
+    body = {"url": original["url"], "youtube_id": original["youtube_id"], "quality": "audio", "note": "keep this"}
+
+    response = client.post("/api/download", json=body)
+    assert response.status_code == 200
+    started = response.json()
+    try:
+        assert not started["existing"] and started["video_id"] != original["id"]
+        assert reach_probe.wait(5)
+        assert client.post("/api/library/rescan").json()["added"] == 0
+        duplicate = client.post("/api/download", json={**body, "note": "discard this", "pipeline": "shorts"}).json()
+        assert duplicate == {**started, "existing": True}
+    finally:
+        release_probe.set()
+
+    assert wait_for(client, started["job_id"])["status"] == "done"
+    copy = app.store.get_video(started["video_id"])
+    assert copy["note"] == "keep this" and copy["pipeline"] == "none"
+    assert original["storage_path"] == "First video/First video.mkv"
+    assert app.lib.resolve(copy["storage_path"]).read_bytes() == b"mp3"
+    assert app.lib.resolve(copy["thumb_path"]).read_bytes() == b"thumb"
+    assert client.post("/api/library/rescan").json()["videos"] == 2
+    assert not list(app.lib.root.glob(".dl-*"))
+
+
+def test_enhancement_publishes_a_comparison_and_reuses_it(client, monkeypatch, tmp_path):
+    from studio.core import enhance
+
+    app = context.app
+    video = app.store.list_videos()[0]
+    vid = video["id"]
+    body = {"type": "enhance", "video_id": vid, "payload": {"start": 2, "end": 5}}
+
+    monkeypatch.setattr(type(app.settings), "realesrgan", property(lambda _: None))
+    assert client.post("/api/jobs", json=body).status_code == 400
+    assert client.get(f"/api/videos/{vid}").json()["enhancement_available"] is False
+
+    engine = tmp_path / "realesrgan"
+    engine.touch()
+    (tmp_path / "models").mkdir()
+    weights = tmp_path / "models" / enhance.PRESETS["fast"].weights
+    weights.with_suffix(".param").touch()
+    weights.with_suffix(".bin").touch()
+    monkeypatch.setattr(type(app.settings), "realesrgan", property(lambda _: engine))
+    assert client.post("/api/jobs", json={**body, "payload": {"start": 2, "end": 42}}).status_code == 400
+    assert client.get(f"/api/videos/{vid}").json()["enhancement_available"] is True
+    processed = []
+
+    def fake_comparison(src, scratch, start, end, *args, preset):
+        processed.append((start, end, preset))
+        (scratch / "baseline.mp4").write_bytes(b"baseline")
+        (scratch / "enhanced.mp4").write_bytes(b"enhanced")
+        return {"width": 1920, "height": 1080, "frames": 90, "fps": 30, "duration": 3}
+
+    monkeypatch.setattr(enhance, "make_comparison", fake_comparison)
+    response = client.post("/api/jobs", json=body)
+    assert response.status_code == 200
+    job = wait_for(client, response.json()["job_id"])
+    assert job["status"] == "done"
+    result = job["result"]
+    detail = client.get(f"/api/videos/{vid}").json()
+    asset = next(a for a in detail["assets"] if a["kind"] == "enhancement")
+    assert asset["data"]["key"] == result["key"]
+    for kind in ("baseline", "enhanced"):
+        media = client.get("/api/files/get", params={"path": result[f"{kind}_path"]})
+        assert media.status_code == 200 and media.content == kind.encode()
+    response = client.post("/api/jobs", json=body)
+    assert wait_for(client, response.json()["job_id"])["status"] == "done"
+    assert processed == [(2, 5, enhance.PRESETS["fast"])]
+    response = client.post("/api/jobs", json={**body, "payload": {**body["payload"], "preset": "cinematic"}})
+    cinematic = wait_for(client, response.json()["job_id"])["result"]
+    assert cinematic["preset"] == "cinematic" and cinematic["key"] != result["key"]
+    assert processed[-1] == (2, 5, enhance.PRESETS["cinematic"])
+    assert app.lib.resolve(video["storage_path"]).read_bytes() == b"\x00" * 1000
+
 
 def test_api_library_jobs_clips_recipes(client: TestClient):
     videos = client.get("/api/videos").json()
