@@ -49,10 +49,18 @@ See [phone setup](docs/PHONE.md), the [roadmap](PLAN.md), and the [repository ag
 
 ## Local video enhancement
 
-Open a video and go to **Tools → Enhance video**. Select 1–30 seconds of SDR footage up to
-1080p. The app renders two clips at the same resolution and frame rate: standard Lanczos scaling
-and Real-ESRGAN enhancement. Switch between them at the same playback position or download the
-enhanced clip. Both clips are saved under the video's `enhanced/` folder.
+For a finished DaVinci Resolve Short, import the MP4 or MOV from **Add → Upload a file from this
+device**. Open **Tools → Enhance video** and choose **Post-edit polish** for gentle noise
+reduction and sharpening at the original resolution. It handles 1–180 seconds of SDR video up
+to 4K UHD, including 1440p and 4K portrait exports. Compare both versions at the same playback
+position and download the polished clip if you prefer it.
+
+An optional **SeedVR2 7B preview** tests AI restoration on up to two seconds of SDR video
+through 1440p when the local runtime and checkpoints are installed. Start with one second.
+
+The Real-ESRGAN presets process 1–30 seconds of SDR video up to 1080p. The app compares the AI
+result with a Lanczos upscale at the same resolution. For both kinds of comparison, the app
+saves the two clips under the video's `enhanced/` folder.
 
 Install the [portable Real-ESRGAN Vulkan release](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
 by extracting it to `work/tools/realesrgan/` with the executable and `models/` folder side by side.

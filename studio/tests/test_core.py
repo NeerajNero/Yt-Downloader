@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from studio.config import encoder_works
 from studio.schemas import validate_payload, validate_recipe
 from studio.core import captions, encoders, gemini, render
 from studio.core.ffmpeg import Tools
@@ -20,6 +21,18 @@ TRANSCRIPT = {
                  {"start": 6.0, "end": 8.0, "text": "second line",
                   "words": [{"w": "second", "s": 6.0, "e": 6.5}, {"w": "line", "s": 6.6, "e": 8.0}]}],
 }
+
+
+def test_hardware_encoder_probe_uses_a_supported_frame_size(monkeypatch):
+    monkeypatch.setattr(Tools, "has_encoder", lambda *_: True)
+
+    def encode(command, **kwargs):
+        source = command[command.index("-i") + 1]
+        width, height = map(int, re.search(r"s=(\d+)x(\d+)", source).groups())
+        return mock.Mock(returncode=0 if min(width, height) >= 256 else 1)
+
+    monkeypatch.setattr("studio.config.subprocess.run", encode)
+    assert encoder_works(Tools("ffmpeg"), "h264_nvenc")
 
 
 def test_captions_karaoke_shifts_to_clip_start(tmp_path):

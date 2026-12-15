@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from studio import context, pipeline
-from studio.core import ytdlp_ops
+from studio.core import seedvr2, ytdlp_ops
 from studio.queue import ACTIVE
 from studio.schemas import NEEDS_VIDEO, validate_payload, validate_recipe
 
@@ -101,8 +101,12 @@ def enqueue_job(body: EnqueueIn):
             raise fail("That video has no file yet — download it first.")
         if v.get("status") == "missing":
             raise fail("The video file is missing on disk.")
-    if body.type == "enhance" and app.settings.realesrgan is None:
-        raise fail("Real-ESRGAN is unavailable. Set REALESRGAN_PATH to the Vulkan executable.")
+    if body.type == "enhance":
+        preset = payload["preset"]
+        if preset == "seedvr2" and seedvr2.local_install(app.settings.work_dir) is None:
+            raise fail("The local SeedVR2 runtime and model files are missing.")
+        if preset not in {"polish", "seedvr2"} and app.settings.realesrgan is None:
+            raise fail("Real-ESRGAN is unavailable. Set REALESRGAN_PATH to the Vulkan executable.")
     if body.type == "render":
         dup = app.queue.active("render", clip_id=body.clip_id) if body.clip_id else None
     else:

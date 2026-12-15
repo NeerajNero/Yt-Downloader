@@ -6,6 +6,8 @@ import Progress from '../Progress'
 import TimeInput from '../ui/TimeInput'
 
 const PRESETS = {
+  polish: { name: 'Post-edit polish', description: 'Gentle CPU-based noise reduction and sharpening at the original resolution. Supports SDR exports up to 4K.' },
+  seedvr2: { name: 'SeedVR2 7B preview', description: 'Experimental AI restoration for SDR clips up to 1440p and 60 frames. One second can take several minutes.' },
   cinematic: { name: 'Cinematic', description: 'AI cleanup with stronger contrast, colour and local detail.' },
   detail: { name: 'Detail recovery', description: 'A larger model for soft footage. It runs much slower, so start with a second or two.' },
   fast: { name: 'Fast cleanup', description: 'Light cleanup and upscaling.' },
@@ -27,6 +29,9 @@ function Compare({ result }: { result: Comparison }) {
   const video = useRef<HTMLVideoElement>(null)
   const resume = useRef<{ time: number; playing: boolean } | null>(null)
   const enhancedUrl = fileUrl(result.enhanced_path)
+  const baselineUrl = fileUrl(result.baseline_path)
+  const polish = result.preset === 'polish'
+  const native = polish || result.preset === 'seedvr2'
 
   const switchTo = (next: typeof variant) => {
     const player = video.current
@@ -39,12 +44,13 @@ function Compare({ result }: { result: Comparison }) {
     <div className="stack">
       <span className="muted small">{duration(result.start)}–{duration(result.end)} · {result.width} × {result.height} · {PRESETS[result.preset ?? 'fast'].name}</span>
       <div className="row wrap" role="group" aria-label="Comparison version">
-        <button type="button" className={`btn small ${variant === 'baseline' ? 'accent' : ''}`} aria-pressed={variant === 'baseline'} onClick={() => switchTo('baseline')}>Standard upscale</button>
-        <button type="button" className={`btn small ${variant === 'enhanced' ? 'accent' : ''}`} aria-pressed={variant === 'enhanced'} onClick={() => switchTo('enhanced')}>AI enhanced</button>
-        <a className="btn small" href={enhancedUrl} download>Download enhanced clip</a>
+        <button type="button" className={`btn small ${variant === 'baseline' ? 'accent' : ''}`} aria-pressed={variant === 'baseline'} onClick={() => switchTo('baseline')}>{native ? 'Unfiltered reference' : 'Standard upscale'}</button>
+        <button type="button" className={`btn small ${variant === 'enhanced' ? 'accent' : ''}`} aria-pressed={variant === 'enhanced'} onClick={() => switchTo('enhanced')}>{polish ? 'Polished' : 'AI enhanced'}</button>
+        {native && <a className="btn small" href={baselineUrl} download>Download reference</a>}
+        <a className="btn small" href={enhancedUrl} download>{polish ? 'Download polished clip' : 'Download enhanced clip'}</a>
       </div>
       <video className="player-video" ref={video} controls playsInline preload="metadata"
-             src={variant === 'enhanced' ? enhancedUrl : fileUrl(result.baseline_path)}
+             src={variant === 'enhanced' ? enhancedUrl : baselineUrl}
              onLoadedMetadata={(event) => {
                const previous = resume.current
                if (!previous) return
@@ -65,14 +71,25 @@ export default function Enhance({ video, range, onRange, active }: {
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [preset, setPreset] = useState<Preset>('cinematic')
+  const [selectedPreset, setSelectedPreset] = useState<Preset | null>(null)
   const seconds = range.end - range.start
   const latest = video.jobs.find((job) => job.type === 'enhance')
   const result = video.assets.find((asset) => asset.kind === 'enhancement')?.data as Comparison | undefined
-  const oversized = Math.max(video.width ?? 0, video.height ?? 0) > 1920 || Math.min(video.width ?? 0, video.height ?? 0) > 1080
-  const valid = Number.isFinite(seconds) && range.start >= 0 && seconds >= 1 && seconds <= 30
+  const longEdge = Math.max(video.width ?? 0, video.height ?? 0)
+  const shortEdge = Math.min(video.width ?? 0, video.height ?? 0)
+  const canUpscale = video.enhancement_available && longEdge <= 1920 && shortEdge <= 1080
+  const canPreview = video.seedvr2_available && longEdge <= 2560 && shortEdge <= 1440
+  const preset = selectedPreset ?? (canUpscale ? 'cinematic' : 'polish')
+  const polish = preset === 'polish'
+  const seed = preset === 'seedvr2'
+  const oversized = longEdge > 3840 || shortEdge > 2160
+  const minimum = seed ? 0.5 : 1
+  const limit = polish ? 180 : seed ? 2 : 30
+  const whole = video.duration
+  const valid = Number.isFinite(seconds) && range.start >= 0 && seconds >= minimum && seconds <= limit
     && (video.duration == null || range.end <= video.duration + 0.05)
-  const disabled = !video.enhancement_available || video.status !== 'ready' || oversized || !valid || Boolean(active) || busy
+  const available = { polish: !oversized, seedvr2: canPreview, cinematic: canUpscale, detail: canUpscale, fast: canUpscale }
+  const disabled = !available[preset] || video.status !== 'ready' || !valid || Boolean(active) || busy
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true)
@@ -85,24 +102,34 @@ export default function Enhance({ video, range, onRange, active }: {
   return (
     <section className="panel stack">
       <div className="panel-head"><h3>Enhance video</h3></div>
-      <span className="muted small">Compare AI enhancement with standard scaling at the same resolution. Select 1–30 seconds of SDR video up to 1080p.</span>
-      {!video.enhancement_available && <p className="muted small">Set REALESRGAN_PATH to your Real-ESRGAN Vulkan executable to enable this tool.</p>}
-      {oversized && <p className="muted small">This source is above the 1080p limit for enhancement.</p>}
+      {oversized && <p className="muted small">This source exceeds the 4K UHD limit.</p>}
+      {!video.enhancement_available && longEdge <= 1920 && shortEdge <= 1080 && <p className="muted small">Set REALESRGAN_PATH to enable the AI upscale presets.</p>}
       <div className="row wrap">
         <label className="row small">Preset
-          <select value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
-            {Object.entries(PRESETS).map(([value, option]) => <option key={value} value={value}>{option.name}</option>)}
+          <select value={preset} onChange={(event) => setSelectedPreset(event.target.value as Preset)}>
+            {(Object.keys(PRESETS) as Preset[]).map((value) => (
+              <option key={value} value={value} disabled={!available[value]}>{PRESETS[value].name}</option>
+            ))}
           </select>
         </label>
         <span className="muted small">{PRESETS[preset].description}</span>
       </div>
       <div className="row wrap">
-        <label className="row small">Start <TimeInput label="Enhancement start" value={range.start} onCommit={(start) => onRange({ ...range, start })} /></label>
-        <label className="row small">End <TimeInput label="Enhancement end" value={range.end} onCommit={(end) => onRange({ ...range, end })} /></label>
+        <label className="row small">Start <TimeInput fractional label="Enhancement start" value={range.start} onCommit={(start) => onRange({ ...range, start })} /></label>
+        <label className="row small">End <TimeInput fractional label="Enhancement end" value={range.end} onCommit={(end) => onRange({ ...range, end })} /></label>
+        {whole != null && whole >= minimum && whole <= limit && (
+          <button className="btn small" type="button" onClick={() => onRange({ start: 0, end: whole })}>Select entire video</button>
+        )}
+        {seed && whole != null && whole > 2 && (
+          <button className="btn small" type="button" onClick={() => {
+            const start = Math.min(range.start, whole - 1)
+            onRange({ start, end: start + 1 })
+          }}>Select 1 second</button>
+        )}
         <button className="btn accent" type="button" disabled={disabled}
-                onClick={() => void act(() => enqueue('enhance', video.id, { ...range, preset }))}>Enhance selection</button>
+                onClick={() => void act(() => enqueue('enhance', video.id, { ...range, preset }))}>{polish ? 'Polish selection' : seed ? 'Run AI preview' : 'Enhance selection'}</button>
       </div>
-      {!valid && <span className="muted small">Choose a range of 1–30 seconds inside this video.</span>}
+      {!valid && <span className="muted small">Choose a range of {minimum}–{limit} seconds inside this video.</span>}
       {active && (
         <div className="stack">
           <div className="row wrap">
@@ -114,6 +141,7 @@ export default function Enhance({ video, range, onRange, active }: {
         </div>
       )}
       {error && <p className="job-error" role="alert">{error}</p>}
+      {latest?.status === 'error' && !active && <p className="job-error" role="alert">{latest.error ?? 'Enhancement failed.'}</p>}
       {latest?.status === 'cancelled' && !active && <span className="muted small" role="status">Enhancement cancelled.</span>}
       {result && <Compare key={result.key} result={result} />}
     </section>

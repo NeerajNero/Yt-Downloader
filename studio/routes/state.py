@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from studio import context
-from studio.core import gemini
+from studio.core import gemini, seedvr2
 from studio.queue import ACTIVE
 
 from .common import active_jobs, job_view, video_or_404
@@ -57,6 +57,7 @@ def video_detail(video_id: str):
         "clips": app.store.clips_for(video_id),
         "jobs": [job_view(j) for j in app.queue.for_video(video_id)][:30],
         "enhancement_available": app.settings.realesrgan is not None,
+        "seedvr2_available": seedvr2.local_install(app.settings.work_dir) is not None,
     }
 
 

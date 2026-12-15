@@ -38,6 +38,8 @@ class ConvertPayload(BaseModel):
 
 
 ENHANCEMENT_MAX_SECONDS = 30
+POLISH_MAX_SECONDS = 180
+SEEDVR2_MAX_SECONDS = 2
 
 
 class EnhancePayload(BaseModel):
@@ -45,13 +47,18 @@ class EnhancePayload(BaseModel):
 
     start: float = Field(ge=0)
     end: float = Field(gt=0)
-    preset: Literal["fast", "cinematic", "detail"] = "fast"
+    preset: Literal["fast", "cinematic", "detail", "polish", "seedvr2"] = "fast"
 
     @model_validator(mode="after")
     def _range(self):
         duration = self.end - self.start
-        if not 1 <= duration <= ENHANCEMENT_MAX_SECONDS:
-            raise ValueError(f"Select between 1 and {ENHANCEMENT_MAX_SECONDS} seconds to enhance.")
+        if self.preset == "seedvr2":
+            if not 0.5 <= duration <= SEEDVR2_MAX_SECONDS:
+                raise ValueError(f"Select between 0.5 and {SEEDVR2_MAX_SECONDS} seconds for a SeedVR2 preview.")
+            return self
+        limit = POLISH_MAX_SECONDS if self.preset == "polish" else ENHANCEMENT_MAX_SECONDS
+        if not 1 <= duration <= limit:
+            raise ValueError(f"Select between 1 and {limit} seconds to enhance.")
         return self
 
 

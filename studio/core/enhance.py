@@ -1,4 +1,4 @@
-"""Local video upscaling and a matched Lanczos comparison."""
+"""Local video enhancement with matched comparison clips."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .ffmpeg import Report, ShouldCancel, Tools, _run_text
 from .render import _hdr_filter
 
 VERSION = 1
+POLISH_FILTER = "format=yuv420p,hqdn3d=0.8:0.6:1.0:0.8,unsharp=5:5:0.42:5:5:0"
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,8 @@ def model_files(engine: Path, preset: Preset) -> tuple[Path, Path]:
 
 def _video_stream(path: Path, tools: Tools) -> tuple[dict, dict]:
     cmd = [tools.ffprobe, "-v", "error", "-select_streams", "V:0",
-           "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate,color_transfer,nb_frames,duration:format=duration",
+           "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate,color_transfer,nb_frames,duration,time_base:"
+           "stream_side_data=rotation:format=duration",
            "-of", "json", str(path)]
     result = _run_text(cmd, timeout=20)
     if result.returncode != 0:
@@ -60,19 +62,83 @@ def _frames(stream: dict) -> int:
     return int(count)
 
 
+def _check_selection(stream: dict, container: dict, end: float) -> None:
+    if stream.get("color_transfer") in {"smpte2084", "arib-std-b67"}:
+        raise ValueError("Enhancement currently supports SDR video. Select an SDR source.")
+    seconds = float(container.get("duration") or stream.get("duration") or 0)
+    if seconds and end > seconds + 0.05:
+        raise ValueError(f"The selected range ends after the video ({seconds:.2f} s).")
+
+
+def _encode(tools: Tools, args: list[str], length: float, report: Report, should_cancel: ShouldCancel,
+            low: int, high: int, note: str) -> None:
+    report(low, note)
+    tools.run_progress(
+        [tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+         *args, "-progress", "pipe:1", "-nostats"], length,
+        lambda pct, _: report(low + (high - low) * pct / 100 if pct is not None else None, note),
+        should_cancel,
+    )
+
+
+def _display_dimensions(stream: dict) -> tuple[int, int]:
+    width, height = stream["width"], stream["height"]
+    if width % 2 or height % 2:
+        raise ValueError("Enhancement needs even frame dimensions for MP4 delivery.")
+    if any(abs(side.get("rotation", 0)) == 90 for side in stream.get("side_data_list", [])):
+        return height, width
+    return width, height
+
+
+def _verify_native_pair(scratch: Path, tools: Tools, width: int, height: int) -> dict:
+    baseline, _ = _video_stream(scratch / "baseline.mp4", tools)
+    output, _ = _video_stream(scratch / "enhanced.mp4", tools)
+    frames = _frames(baseline)
+    fps = Fraction(output["avg_frame_rate"])
+    if (_frames(output) != frames or fps != Fraction(baseline["avg_frame_rate"])
+            or any((item["width"], item["height"]) != (width, height) for item in (baseline, output))):
+        raise RuntimeError("The enhanced clip changed the comparison dimensions or frame timing.")
+    return {"width": width, "height": height, "frames": frames, "fps": float(fps),
+            "duration": float(output["duration"])}
+
+
+def make_polish_comparison(src: Path, scratch: Path, start: float, end: float, tools: Tools,
+                           encoder: str, report: Report, should_cancel: ShouldCancel) -> dict:
+    """Clean and sharpen the selected frames at their source resolution and timestamps."""
+    elapsed = time.perf_counter()
+    stream, container = _video_stream(src, tools)
+    _check_selection(stream, container, end)
+    width, height = _display_dimensions(stream)
+    if max(width, height) > 3840 or min(width, height) > 2160:
+        raise ValueError("Post-edit polish accepts video up to 4K UHD.")
+    length = end - start
+    reference = scratch / "baseline.mp4"
+    timing = ["-fps_mode", "passthrough", "-enc_time_base", stream["time_base"]]
+    source = ["-ss", str(start), "-i", str(src)]
+    encode = [*timing, *encoders.video_args(encoder, "edit"), *encoders.MP4_ARGS]
+    _encode(tools, [*source, "-t", str(length), "-map", "0:V:0", "-map", "0:a:0?",
+                    *encode, *encoders.AUDIO_ARGS, str(reference)],
+            length, report, should_cancel, 0, 45, "encoding unfiltered reference")
+    polished = scratch / "enhanced.mp4"
+    _encode(tools, ["-filter_threads", "2", *source, "-i", str(reference), "-t", str(length),
+                    "-map", "0:V:0", "-map", "1:a:0?", "-vf", POLISH_FILTER, *encode, "-c:a", "copy", str(polished)],
+            length, report, should_cancel, 45, 99, "cleaning and sharpening video")
+
+    info = _verify_native_pair(scratch, tools, width, height)
+    if should_cancel():
+        raise Cancelled()
+    return {**info, "seconds": round(time.perf_counter() - elapsed, 2)}
+
+
 def make_comparison(src: Path, scratch: Path, start: float, end: float, engine: Path, tools: Tools,
                     encoder: str, report: Report, should_cancel: ShouldCancel, *, preset: Preset) -> dict:
     """Render two equal-size clips from the same timed frames and audio."""
     elapsed = time.perf_counter()
     stream, container = _video_stream(src, tools)
-    if stream.get("color_transfer") in {"smpte2084", "arib-std-b67"}:
-        raise ValueError("Enhancement currently supports SDR video. Select an SDR source.")
+    _check_selection(stream, container, end)
     width, height = stream["width"], stream["height"]
     if max(width, height) > 1920 or min(width, height) > 1080:
         raise ValueError("Enhancement currently accepts video up to 1080p.")
-    seconds = float(container.get("duration") or stream.get("duration") or 0)
-    if seconds and end > seconds + 0.05:
-        raise ValueError(f"The selected range ends after the video ({seconds:.2f} s).")
     rate = stream.get("r_frame_rate") or stream.get("avg_frame_rate") or "0/1"
     try:
         fps = Fraction(rate)
@@ -86,13 +152,7 @@ def make_comparison(src: Path, scratch: Path, start: float, end: float, engine: 
         raise ValueError("There is too little free space for this selection. Try a shorter range.")
 
     def ffmpeg(args: list[str], low: int, high: int, note: str) -> None:
-        report(low, note)
-        tools.run_progress(
-            [tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-             *args, "-progress", "pipe:1", "-nostats"], length,
-            lambda pct, _: report(low + (high - low) * pct / 100 if pct is not None else None, note),
-            should_cancel,
-        )
+        _encode(tools, args, length, report, should_cancel, low, high, note)
 
     prepared = scratch / "selection.mp4"
     ffmpeg(

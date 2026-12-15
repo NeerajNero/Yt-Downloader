@@ -61,11 +61,10 @@ def find_ffmpeg(explicit: str | None) -> str:
 
 
 def encoder_works(tools: Tools, encoder: str) -> bool:
-    """`ffmpeg -encoders` lists every encoder the build was compiled with, even
-    when the GPU/driver isn't there — so try a 0.1 s encode."""
+    """Test a short encode at a size supported by hardware encoders."""
     if not tools.has_encoder(encoder):
         return False
-    cmd = [tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=128x128:d=0.2:r=30",
+    cmd = [tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2:r=30",
            "-c:v", encoder, "-f", "null", "-"]
     try:
         return subprocess.run(cmd, capture_output=True, timeout=30).returncode == 0

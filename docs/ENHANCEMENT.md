@@ -1,5 +1,27 @@
 # Local video enhancement
 
+## Polish a finished Short
+
+1. Export an SDR MP4 or MOV from DaVinci Resolve at the original frame rate. Portrait
+   exports can be 1440 × 2560 or 2160 × 3840.
+2. In YT Studio, open **Add**, choose **Just download** to skip the automatic editing
+   pipeline, and use **Upload a file from this device**.
+3. Go to **Tools → Enhance video → Post-edit polish**. Try a 3–5 second range with motion,
+   captions, and fine textures. Choose **Select entire video** for a full export of up to
+   180 seconds.
+4. Switch between **Unfiltered reference** and **Polished** as the scene plays. Both
+   clips can be downloaded for a matched comparison after upload to YouTube.
+
+Post-edit polish uses FFmpeg for mild noise reduction and sharpening. Both variants use
+the same encoding settings, source dimensions and video timestamps. The app encodes
+the selected soundtrack to AAC once and shares it between both files.
+
+For an AI comparison, select **SeedVR2 7B preview** and **Select 1 second**. The preset
+accepts 0.5–2 seconds of SDR video up to 1440p, with a limit of 60 frames. It creates
+matched constant-frame-rate clips at the source dimensions. Run Post-edit polish and
+download its result first if you want to keep both comparisons handy. The player shows
+the latest successful comparison.
+
 ## Real-ESRGAN in YT Studio
 
 1. Extract the [portable Vulkan release](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)
@@ -19,13 +41,16 @@ the aspect ratio and use the same encoded frame rate and selected soundtrack. Th
 completed files to `enhanced/<key>/` inside the source folder and records the latest result in
 `<stem>.enhancement.json`.
 
-## Standalone SeedVR2 7B trial
+## SeedVR2 setup and benchmarks
 
-The built-in presets use Real-ESRGAN. The SeedVR2 trial used the [standalone runner v2.5.23](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/releases/tag/v2.5.23)
+The SeedVR2 trial used the [standalone runner v2.5.23](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/releases/tag/v2.5.23)
 in an isolated Python environment with PyTorch 2.9.1 + CUDA 12.8, the
 [7B Q4_K_M GGUF checkpoint](https://huggingface.co/AInVFX/SeedVR2_comfyUI/blob/12db851cd1defced7ad37d9ff499800669187b86/seedvr2_ema_7b-Q4_K_M.gguf),
 and the [FP16 VAE checkpoint](https://huggingface.co/numz/SeedVR2_comfyUI/blob/main/ema_vae_fp16.safetensors).
 Keep the runtime, checkpoints and test assets under ignored `work/seedvr2/`.
+The app enables the preview when it finds the runner under `seedvr2/runner/`, the
+Python environment at `seedvr2/venv/` and both checkpoints under `seedvr2/models/`
+inside the configured work directory.
 
 On December 14, 2026, the RTX 5070 Ti trial restored a one-second 1280 × 720 SDR Wildlife excerpt
 to 1920 × 1080 at 30000/1001 fps. All 30 frames decoded successfully. The decoded waveform
@@ -33,8 +58,14 @@ matched the source excerpt after remuxing its AAC stream. The run took **148 sec
 startup, with **14.6 GiB peak total GPU memory use**. These numbers describe one short run on
 the test machine.
 
+On December 15, a 15-frame portrait sample restored at 1440 × 2560 took **178 seconds**
+and peaked at **8.8 GiB** of total GPU memory on the same PC. This was a 15 fps test
+using a center crop from the Wildlife excerpt scaled up to 1440p before inference.
+The preview uses its memory settings of five-frame batches, 22 swapped blocks,
+512-pixel VAE tiles and one frame of overlap. Runtime depends on resolution and frame count.
+
 For a comparable run, use the CLI on one short shot at a time. With the standalone environment
-and runner installed under `work/seedvr2/`, run the CLI with the tested settings below.
+and runner installed under `work/seedvr2/`, run the CLI with the settings from the first trial below.
 
 ```powershell
 $seedRoot = (Resolve-Path .\work\seedvr2).Path

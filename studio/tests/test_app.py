@@ -261,6 +261,48 @@ def test_enhancement_publishes_a_comparison_and_reuses_it(client, monkeypatch, t
     assert app.lib.resolve(video["storage_path"]).read_bytes() == b"\x00" * 1000
 
 
+def test_post_edit_polish_works_without_realesrgan(client, monkeypatch):
+    from studio.core import enhance
+
+    app = context.app
+    video = app.store.list_videos()[0]
+    app.store.update_video(video["id"], duration=60, width=2160, height=3840)
+    body = {"type": "enhance", "video_id": video["id"],
+            "payload": {"start": 0, "end": 60, "preset": "polish"}}
+    monkeypatch.setattr(type(app.settings), "realesrgan", property(lambda _: None))
+    processed = []
+
+    def fake_polish(src, scratch, start, end, *args):
+        processed.append((start, end))
+        (scratch / "baseline.mp4").write_bytes(b"reference")
+        (scratch / "enhanced.mp4").write_bytes(b"polished")
+        return {"width": 2160, "height": 3840, "frames": 1800, "fps": 30, "duration": 60}
+
+    monkeypatch.setattr(enhance, "make_polish_comparison", fake_polish)
+    assert client.post("/api/jobs", json={**body, "payload": {**body["payload"], "end": 181}}).status_code == 400
+    for _ in range(2):
+        response = client.post("/api/jobs", json=body)
+        assert response.status_code == 200
+        job = wait_for(client, response.json()["job_id"])
+        assert job["status"] == "done"
+        assert job["result"]["preset"] == "polish"
+        assert (job["result"]["width"], job["result"]["height"]) == (2160, 3840)
+    assert processed == [(0, 60)]
+
+
+def test_seedvr2_preview_checks_installation_and_duration(client):
+    video = context.app.store.list_videos()[0]
+    detail = client.get(f"/api/videos/{video['id']}").json()
+    assert not detail["seedvr2_available"]
+    body = {"type": "enhance", "video_id": video["id"], "payload": {"start": 0, "end": 1, "preset": "seedvr2"}}
+    response = client.post("/api/jobs", json=body)
+    assert response.status_code == 400
+    assert "runtime" in response.json()["detail"]
+    response = client.post("/api/jobs", json={**body, "payload": {**body["payload"], "end": 3}})
+    assert response.status_code == 400
+    assert "seconds" in response.json()["detail"]
+
+
 def test_api_library_jobs_clips_recipes(client: TestClient):
     videos = client.get("/api/videos").json()
     assert len(videos) == 1 and videos[0]["title"] == "First video" and videos[0]["status"] == "ready"
