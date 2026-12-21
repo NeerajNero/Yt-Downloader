@@ -50,6 +50,7 @@ worker.toml
 
 # The library (user content, gigabytes) and scratch
 downloads/
+references/
 work/
 .ytstudio/
 
