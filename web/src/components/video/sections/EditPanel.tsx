@@ -245,7 +245,7 @@ export default function EditPanel(p: Props) {
   const summaries: Record<EditStep, string> = { cut: cutSummary, frame: frameSummary, motion: motionSummary, transitions: 'see step', look: lookSummary, captions: capSummary, sound: soundSummary, brand: brandSummary, render: '' }
   const done: Partial<Record<EditStep, boolean>> = {
     cut: p.mode === 'montage' ? (p.shotCount ?? 0) > 0 : p.range.end > p.range.start,
-    frame: s.orientation !== D.orientation || s.resolution !== D.resolution || s.style !== D.style || s.rotate !== 'none' || Boolean(s.trim_x || s.trim_y || s.fg_crop) || s.crop_zoom > 1 || moved,
+    frame: s.orientation !== D.orientation || s.resolution !== D.resolution || s.codec !== D.codec || s.style !== D.style || s.rotate !== 'none' || Boolean(s.trim_x || s.trim_y || s.fg_crop) || s.crop_zoom > 1 || moved,
     motion: p.mode === 'range' ? (s.zoom !== 'none' || s.zoom_markers.length > 0 || s.shake_markers.length > 0 || s.playback !== 'forward') : undefined,
     look: s.grade !== 'none' || s.vivid_amount > 0 || s.look !== 'none' || fxOn,
     captions: s.captions, sound: Boolean(s.music || s.sfx.length || s.loudness), brand: Boolean(wm?.file),
@@ -313,6 +313,9 @@ export default function EditPanel(p: Props) {
         </select>
         <select value={s.resolution} onChange={(e) => set('resolution', e.target.value as RenderSettings['resolution'])} aria-label="Resolution">
           <option value="1080">1080p</option><option value="4k">4K (slow)</option>
+        </select>
+        <select value={s.codec} onChange={(e) => set('codec', e.target.value as RenderSettings['codec'])} aria-label="File type">
+          <option value="h264">H.264 (plays everywhere)</option><option value="hevc">HEVC (smaller file)</option><option value="av1">AV1 (smallest file)</option>
         </select>
         <select value={s.style} onChange={(e) => set('style', e.target.value as RenderSettings['style'])} aria-label="Framing">
           <option value="crop">Fill (crop into the picture)</option><option value="blur">Fit on blurred pad</option>

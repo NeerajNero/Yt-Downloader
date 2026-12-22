@@ -193,6 +193,7 @@ class RenderPayload(BaseModel):
     caption_pos: Literal["bottom", "middle", "top"] = "bottom"
     caption_style: Literal["karaoke", "typewriter", "pop", "minimal"] = "karaoke"
     resolution: Literal["1080", "4k"] = "1080"
+    codec: Literal["h264", "hevc", "av1"] = "h264"
     orientation: Literal["portrait", "landscape"] = "portrait"
     rotate: Literal["none", "right", "left", "180"] = "none"
     rotate_captions: bool = False
@@ -318,6 +319,9 @@ class StyleEditPayload(BaseModel):
     dialogue_start: float | None = Field(None, ge=0)  # source seconds: a spoken line as the hook
     dialogue_end: float | None = Field(None, ge=0)
     handle: str | None = Field(None, max_length=40)
+    text_behind: bool = False                        # cut text (or the closing words) goes behind the character
+    half_grey: bool = False                          # one close-up half grey, half colour
+    codec: Literal["h264", "hevc", "av1"] = "h264"
     music_gain: float = Field(100, ge=0, le=100)
 
     @model_validator(mode="after")

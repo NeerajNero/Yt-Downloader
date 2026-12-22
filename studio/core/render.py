@@ -503,6 +503,7 @@ class RenderSettings:
     caption_pos: str = "bottom"
     caption_style: str = "karaoke"
     resolution: str = "1080"
+    codec: str = "h264"
     orientation: str = "portrait"
     rotate: str = "none"
     rotate_captions: bool = False
@@ -671,6 +672,8 @@ def output_name(stem: str, s: RenderSettings, has_music: bool, aligned: bool = F
             suffix += f"-{s.caption_pos[:3]}"
     if s.has_overlay_text:
         suffix += "_hook"
+    if s.codec != "h264":
+        suffix += f"_{s.codec}"
     if s.resolution != "1080":
         suffix += f"_{s.resolution}"
     if s.rotate != "none":
@@ -891,7 +894,7 @@ def run_export(src: Path, out_path: Path, s: RenderSettings, tools: Tools, encod
         filt += "," + _ROTATE_FILTER[composite_rotate]
 
     loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11"
-    inputs = ["-ss", str(start), "-to", str(end), "-i", str(src)]
+    inputs = [*encoders.decode_args(encoder), "-ss", str(start), "-to", str(end), "-i", str(src)]
     next_input = 1
 
     # ---- video graph: always a filter_complex ending in [v] ----------------
@@ -960,7 +963,7 @@ def run_export(src: Path, out_path: Path, s: RenderSettings, tools: Tools, encod
 
     cmd = [
         tools.ffmpeg, "-y", *inputs, *av_args,
-        *encoders.video_args(encoder, profile), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
+        *encoders.video_args(encoder, profile, "h264" if preview else s.codec), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
         "-progress", "pipe:1", "-nostats", "-loglevel", "error",
         str(out_path),
     ]
@@ -1268,7 +1271,7 @@ def run_sequence(src: Path, out_path: Path, s: RenderSettings, tools: Tools, enc
     cmd = [
         tools.ffmpeg, "-y", *inputs,
         "-filter_complex", full, "-map", "[v]", "-map", "[a]",
-        *encoders.video_args(encoder, profile), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
+        *encoders.video_args(encoder, profile, "h264" if preview else s.codec), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
         "-progress", "pipe:1", "-nostats", "-loglevel", "error",
         str(out_path),
     ]

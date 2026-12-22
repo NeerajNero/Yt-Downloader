@@ -130,3 +130,33 @@ def test_flashy_also_opens_with_typed_text():
     assert plan["dialogue"] is None and plan["shatter"]["text"].upper() == "HE SAID MORE"
     assert len([s for s in plan["shots"] if s["part"] == "clean"]) == 15
     assert validate_payload("style_edit", {"style": "flashy", "music": "a.mp3", "look": "steel", "opening": "text", "picks": {"15": 3}})["opening"] == "text"
+
+
+def test_text_behind_the_character_is_split_from_the_rest(tmp_path: Path):
+    plan, _ = _flashy(end_text="@me", cut_text="NO\nMERCY")
+    assert [a for a, _ in S.behind_spans(plan)][0] == pytest.approx(plan["hook_s"], abs=0.02)
+    for layer, has in (("behind", {"NO": True, "@me": False}), ("front", {"NO": False, "@me": True}), ("all", {"NO": True, "@me": True})):
+        S.write_text_ass(plan, tmp_path / "t.ass", 1080, 1080, "@me", layer)
+        events = [ln for ln in (tmp_path / "t.ass").read_text(encoding="utf-8").splitlines() if ln.startswith("Dialogue")]
+        assert all(any(ln.endswith("}" + text) for ln in events) == want for text, want in has.items()), layer
+    emotional, _ = _plan()
+    assert S.behind_spans(emotional) == [(emotional["closing"]["start"], emotional["closing"]["end"])]
+
+
+def test_masks_are_made_once_per_shot_and_half_grey_takes_the_clearest_face(tmp_path: Path, monkeypatch):
+    plan, _ = _flashy(cut_text="NO\nMERCY")
+    for i, s in enumerate(plan["shots"]):
+        s["face"] = 0.5 if s["slot"] == "4" else 0.1
+    parts = [tmp_path / f"{i}.mp4" for i in range(len(plan["shots"]))]
+    parts[-1] = parts[-2]                       # the same shot twice
+    seen, runs = [], []
+    monkeypatch.setattr(S.cutout, "make_masks", lambda shots, *a: seen.extend(shots))
+
+    class T:
+        ffmpeg = "ffmpeg"
+        run_progress = staticmethod(lambda cmd, *a, **k: runs.append(cmd))
+    out, masks = S._cut_out(plan, parts, 1080, 1080, True, True, tmp_path / "m", tmp_path, T(), "libx264", lambda *_: None, lambda: False)
+    clear = next(i for i, s in enumerate(plan["shots"]) if s["slot"] == "4")
+    assert len(masks) == 15 and masks[len(parts) - 1] == masks[len(parts) - 2]
+    assert len([s for s in seen if not s["half"]]) == 14 and [s["src"] for s in seen if s["half"]] == [parts[clear]]
+    assert out[clear].name == "half-grey.mp4" and len(runs) == 1 and out[0] == parts[0]

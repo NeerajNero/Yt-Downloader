@@ -12,7 +12,7 @@ enhancement work.
 
 - **Gaming PC** runs Windows 11 and has an RTX 5070 Ti with 16 GB of VRAM. The Gyan full FFmpeg
   build provides libass. The app probes the available H.264 encoders at startup.
-- **NVIDIA laptop** (GTX 1650) — optional. Transcription is CPU faster-whisper on the PC by default;
+- **NVIDIA laptop** (GTX 1650) — optional. Transcription runs on an NVIDIA GPU when there is one (`core/gpu.py`, `requirements-gpu.txt`), else on the CPU;
   a remote transcribe helper on the laptop is a possible later addition (not built).
 - **Dev machine** — this Mac (`h264_videotoolbox`, `ffmpeg-full` from Homebrew).
 - **Phone** — opens the app over the LAN / Tailscale while the PC is on (`HOST=0.0.0.0`).
@@ -96,6 +96,9 @@ docs/PLAYBOOK.md   the Shorts rules the Phase 1 features implement (peak, drop, 
   keeps its own cuts and voices, so its shots start at source time and must stay in sync; black stretches get a
   `coverN` slot. They need a transcript. Flashy (`moves` in its entry) ends the scene on the drop and cuts fast
   close-ups after it; with `opening: "text"` it skips the scene and is planned by `style_edit.build_plan`. Sources over 20 minutes are only analysed around the scene.
+- GPU: `encoders.decode_args(encoder)` goes before a source's `-i`; codecs besides H.264 are for finished videos only.
+  Cutouts (`core/cutout.py`, worker process `cutout_worker.py`) mask finished shots, so they line up with every effect.
+  `venv/cutout` holds onnxruntime-directml apart from the app's onnxruntime, because the two overwrite each other.
 - Style edit text ideas (`core/style_text.py`, job `style_text`, light lane): frames of the shots the edit
   would use plus the transcript go to Gemini; without a key only short spoken lines come back. A new style
   needs a `SHAPES` entry.

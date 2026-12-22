@@ -35,6 +35,12 @@ if ! venv/bin/python -c 'import fastapi, uvicorn, yt_dlp, faster_whisper, pydant
   venv/bin/pip install --no-cache-dir -q -r requirements.txt
 fi
 
+# --- NVIDIA GPU: libraries that let Whisper run on it (optional) -------------
+if command -v nvidia-smi >/dev/null 2>&1 && ! ls venv/lib/python3*/site-packages/nvidia/cublas/lib/libcublas.so.12 >/dev/null 2>&1; then
+  echo "Installing the NVIDIA libraries for faster transcripts (about 1.2 GB, once only)..."
+  venv/bin/pip install --no-cache-dir -q -r requirements-gpu.txt || echo "Could not install them. Transcripts will use the processor instead."
+fi
+
 # --- web app build ---------------------------------------------------------
 if [ ! -f web/dist/index.html ]; then
   if ! command -v npm >/dev/null 2>&1; then
