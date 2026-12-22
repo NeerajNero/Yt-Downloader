@@ -31,6 +31,8 @@ studio/            the app (python -m studio)
   pipeline.py      the automatic chain (prepare / shorts) after downloads and finished jobs
   routes/          JSON API (state.py reads, actions.py writes, files.py, ingest.py)
   core/            pure media functions (ffmpeg, yt-dlp, whisper, Gemini) — no app state
+  core/style_edit.py  style edits (job `style_edit`, Style edit tab): analyse_source → build_plan (pure) →
+                   render_plan. STYLES holds the measured recipes (bare_minimum, like_a_taxi, emotional, flashy); OpenCV faces are optional
   core/beats.py    beat grid: ffmpeg decode → librosa (only there) → bpm, beats, 4/4 downbeat guess,
                    drop; plus the playbook's default_range / nearest_beat maths
   schemas.py       pydantic payload/recipe schemas
@@ -84,6 +86,19 @@ docs/PLAYBOOK.md   the Shorts rules the Phase 1 features implement (peak, drop, 
 - Previews (`studio/preview.py`, `jobs/preview.py`): the render payload at 540 px, fps ≤ 30, `proxy`
   profile, no loudnorm, on its own queue lane, cached under `work/preview/<video_id>/<hash>.mp4`
   (LRU of 30). Never an asset, never on a clip row.
+- Style edits (`core/style_edit.py`): each shot is its own frame-exact intermediate (`-frames:v`) with its
+  own effects, then one pass joins them and adds text, dust, handle and sound. Cut lengths come from beat
+  times as whole frames, so never retime after planning. Shot analysis is cached in `<stem>.shots.json`
+  (bump `SHOTS_VERSION` when its rows change). OpenCV stays below 5: version 5 dropped the face cascades.
+  Swapped shots are `picks` (slot to source second) on the payload; they never change cut lengths. Screen
+  blends (glow, halation) need `format=gbrp` first, YUV chroma turns pink.
+- Scene styles (`STYLES` entry with `scene`, e.g. Emotional) are planned in `core/scene_edit.py`: a spoken passage
+  keeps its own cuts and voices, so its shots start at source time and must stay in sync; black stretches get a
+  `coverN` slot. They need a transcript. Flashy (`moves` in its entry) ends the scene on the drop and cuts fast
+  close-ups after it; with `opening: "text"` it skips the scene and is planned by `style_edit.build_plan`. Sources over 20 minutes are only analysed around the scene.
+- Style edit text ideas (`core/style_text.py`, job `style_text`, light lane): frames of the shots the edit
+  would use plus the transcript go to Gemini; without a key only short spoken lines come back. A new style
+  needs a `SHAPES` entry.
 - Local enhancement runs one Real-ESRGAN job at a time. It publishes a matched Lanczos reference
   and enhanced clip under `enhanced/<key>/`. See [the enhancement guide](docs/ENHANCEMENT.md) for
   the standalone SeedVR2 trial.

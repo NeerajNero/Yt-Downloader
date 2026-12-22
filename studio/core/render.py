@@ -146,7 +146,7 @@ def effects_filter(effects: dict | None, width: int, height: int, prefix: str = 
     with a comma and ends unlabeled (so captions etc. can follow). Order:
     aberration → glow → halation → grain → vhs → sharpen → vignette → letterbox.
     Glow and halation split the picture, isolate the highlights, blur them and
-    screen-blend them back."""
+    screen-blend them back, in RGB: screening YUV colour turns the picture pink."""
     e = effects or {}
     if not effects_active(e):
         return ""
@@ -159,14 +159,14 @@ def effects_filter(effects: dict | None, width: int, height: int, prefix: str = 
     k = _k(e, "glow")
     if k:
         sig = round(14 + 26 * k, 1) * max(scale, 0.4)
-        parts.append(f"split[{prefix}g0][{prefix}g1];[{prefix}g1]colorlevels=rimin=0.55:gimin=0.55:bimin=0.55,"
-                     f"gblur=sigma={sig:.1f}[{prefix}gb];[{prefix}g0][{prefix}gb]blend=all_mode=screen:all_opacity={0.25 + 0.75 * k:.3f}")
+        parts.append(f"format=gbrp,split[{prefix}g0][{prefix}g1];[{prefix}g1]colorlevels=rimin=0.55:gimin=0.55:bimin=0.55,"
+                     f"gblur=sigma={sig:.1f}[{prefix}gb];[{prefix}g0][{prefix}gb]blend=all_mode=screen:all_opacity={0.25 + 0.75 * k:.3f},format=yuv420p")
     k = _k(e, "halation")
     if k:
         sig = round(8 + 14 * k, 1) * max(scale, 0.4)
-        parts.append(f"split[{prefix}h0][{prefix}h1];[{prefix}h1]colorlevels=rimin=0.62:gimin=0.62:bimin=0.62,"
+        parts.append(f"format=gbrp,split[{prefix}h0][{prefix}h1];[{prefix}h1]colorlevels=rimin=0.62:gimin=0.62:bimin=0.62,"
                      f"gblur=sigma={sig:.1f},colorchannelmixer=rr=1:gg=0.35:bb=0.2[{prefix}hb];"
-                     f"[{prefix}h0][{prefix}hb]blend=all_mode=screen:all_opacity={0.3 + 0.7 * k:.3f}")
+                     f"[{prefix}h0][{prefix}hb]blend=all_mode=screen:all_opacity={0.3 + 0.7 * k:.3f},format=yuv420p")
     k = _k(e, "grain")
     if k:
         parts.append(f"noise=alls={int(round(6 + 44 * k))}:allf=t+u")
@@ -178,8 +178,8 @@ def effects_filter(effects: dict | None, width: int, height: int, prefix: str = 
         parts.append(f"unsharp=5:5:{0.3 + 1.4 * k:.2f}:5:5:0")
     k = _k(e, "vignette")
     if k:
-        # ffmpeg's lens angle: PI/2 = no darkening, smaller = stronger
-        ang = 1.5708 - k * (1.5708 - 0.35)
+        # ffmpeg's lens angle: 0 = no darkening, larger = darker corners
+        ang = 0.15 + k * 0.75
         parts.append(f"vignette=angle={ang:.3f}")
     bars = LETTERBOX_BARS.get(str(e.get("letterbox", "none")), 0.0)
     if bars:

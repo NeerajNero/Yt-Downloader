@@ -103,6 +103,14 @@ class Tools:
             "size": src.stat().st_size,
         }
 
+    def probe_streams(self, src, kind: str) -> int:
+        """How many streams of `kind` ('a' or 'v') the file has."""
+        out = _run_text([
+            self.ffprobe, "-v", "error", "-select_streams", kind,
+            "-show_entries", "stream=index", "-of", "csv=p=0", str(src),
+        ]).stdout or ""
+        return len(out.split())
+
     def has_subtitles_filter(self) -> bool:
         """True if this ffmpeg build can burn captions (libass subtitles filter)."""
         try:

@@ -469,10 +469,13 @@ def test_playback_reverse_and_bounce():
 def test_effects_filter_and_payload():
     fx = {"vignette": 50, "grain": 100, "glow": 40, "aberration": 25, "halation": 60, "sharpen": 50, "vhs": True, "letterbox": "cinema"}
     f = render.effects_filter(fx, 1080, 1920)
-    assert f.startswith(",rgbashift=rh=4:bh=-4,split[fxg0][fxg1];[fxg1]colorlevels=rimin=0.55")
+    assert f.startswith(",rgbashift=rh=4:bh=-4,format=gbrp,split[fxg0][fxg1];[fxg1]colorlevels=rimin=0.55")
     assert "blend=all_mode=screen:all_opacity=0.550" in f and "colorchannelmixer=rr=1:gg=0.35:bb=0.2[fxhb]" in f
     assert ",noise=alls=50:allf=t+u," in f and "drawgrid=w=iw:h=4:t=1:c=black@0.28" in f
-    assert "unsharp=5:5:1.00:5:5:0" in f and "vignette=angle=0.960" in f
+    assert "unsharp=5:5:1.00:5:5:0" in f and "vignette=angle=0.525" in f
+    assert f.count(",format=yuv420p") == 2      # glow and halation blend in RGB, then go back
+    strength = [float(render.effects_filter({"vignette": v}, 1080, 1920).split("angle=")[1]) for v in (1, 50, 100)]
+    assert strength == sorted(strength) and strength[0] < 0.2      # more slider = darker corners (a bigger lens angle)
     assert f.endswith("drawbox=x=0:y=0:w=iw:h=230:color=black:t=fill,drawbox=x=0:y=ih-230:w=iw:h=230:color=black:t=fill")
     assert render.effects_filter({}, 1080, 1920) == "" and render.effects_filter({"letterbox": "none", "grain": 0}, 1080, 1920) == ""
     assert not render.effects_active(None) and render.effects_active({"vhs": True})

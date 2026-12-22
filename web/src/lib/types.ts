@@ -49,7 +49,7 @@ export interface Clip {
   title: string | null
   hook: string | null
   reason: string | null
-  origin: 'manual' | 'ai_suggest' | 'recipe'
+  origin: 'manual' | 'ai_suggest' | 'recipe' | 'style'
   status: ClipStatus
   output_path: string | null
   render_settings: Record<string, unknown> | null

@@ -140,6 +140,8 @@ export function fromStored(obj: unknown): RenderSettings {
 }
 
 export function summarize(s: Partial<RecipeSettings>): string {
+  const edit = (s as { style_edit?: { format?: string; music?: string } }).style_edit
+  if (edit) return [edit.format === 'portrait' ? '9:16' : edit.format === 'tall' ? '7:8' : '1:1', 'style edit', edit.music].filter(Boolean).join(' · ')
   const bits = [
     s.orientation === 'landscape' ? '16:9' : '9:16',
     s.resolution === '4k' ? '4K' : '1080p',

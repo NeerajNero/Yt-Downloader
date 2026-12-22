@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -371,6 +372,23 @@ def test_api_library_jobs_clips_recipes(client: TestClient):
     assert client.delete(f"/api/videos/{vid}").json() == {"ok": True}
     assert client.get(f"/api/videos/{vid}").status_code == 404
     assert client.get("/api/videos").json() == []
+
+
+def test_a_song_saved_as_a_video_becomes_music(client: TestClient, monkeypatch):
+    from studio.routes import ingest
+
+    monkeypatch.setattr(pipeline, "ensure_beats", lambda names: [])
+
+    def fake(cmd, **kw):
+        assert Path(cmd[cmd.index("-i") + 1]).read_bytes() == b"video"
+        Path(cmd[-1]).write_bytes(b"sound")
+        return SimpleNamespace(returncode=int("silent" in cmd[-1]))
+    monkeypatch.setattr(ingest, "subprocess", SimpleNamespace(run=fake))
+    r = client.post("/api/music?filename=site.com%20Song%20(Slowed).mp4", content=b"video")
+    assert r.json()["name"] == "site.com Song (Slowed).m4a"
+    r = client.post("/api/music?filename=silent.mp4", content=b"video")
+    assert r.status_code == 400 and "sound" in r.text
+    assert [f.name for f in context.app.lib.music_dir().iterdir()] == ["site.com Song (Slowed).m4a"]
 
 
 def test_music_upload_queues_beats_and_keeps_manual_drop(client: TestClient, monkeypatch):
