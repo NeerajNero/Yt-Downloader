@@ -1,4 +1,4 @@
-"""transcribe: source -> faster-whisper (CPU by default) -> `<stem>.transcript.json`."""
+"""transcribe: source -> faster-whisper (NVIDIA GPU when there is one, else CPU) -> `<stem>.transcript.json`."""
 
 from __future__ import annotations
 
@@ -25,4 +25,4 @@ def handle(ctx: JobContext) -> dict:
     ctx.register_asset(video, "transcript", rel)
     words = core.word_count(transcript)
     return {"asset_path": rel, "language": transcript["language"], "segments": len(transcript["segments"]),
-            "words": words, "has_speech": core.has_speech(transcript), "model": cfg.model, "device": cfg.device}
+            "words": words, "has_speech": core.has_speech(transcript), "model": cfg.model, "device": transcript["device"]}

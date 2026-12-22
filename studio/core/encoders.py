@@ -46,9 +46,32 @@ _VT = {  # macOS dev box
 _TABLE = {"libx264": _X264, "h264_amf": _AMF, "h264_nvenc": _NVENC, "h264_videotoolbox": _VT}
 
 
-def video_args(encoder: str, profile: str = "final") -> list[str]:
+CODECS = ("h264", "hevc", "av1")
+# Finished videos can also be HEVC or AV1: smaller files at the same look, but fewer players open them.
+_OTHER = {
+    ("h264_nvenc", "hevc"): ["-c:v", "hevc_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "22"],
+    ("h264_nvenc", "av1"): ["-c:v", "av1_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "90"],      # AV1 counts 0-255
+    ("h264_amf", "hevc"): ["-c:v", "hevc_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23"],
+    ("h264_videotoolbox", "hevc"): ["-c:v", "hevc_videotoolbox", "-q:v", "60"],
+    ("", "hevc"): ["-c:v", "libx265", "-crf", "20", "-preset", "medium", "-x265-params", "log-level=error"],
+    ("", "av1"): ["-c:v", "libsvtav1", "-crf", "24", "-preset", "7"],
+}
+
+
+def decode_args(encoder: str) -> list[str]:
+    """Goes before a source's `-i`: read it on the NVIDIA card, which leaves the CPU to the filters. Formats the
+    card can't read fall back to the CPU by themselves."""
+    return ["-hwaccel", "cuda"] if encoder == "h264_nvenc" else []
+
+
+def video_args(encoder: str, profile: str = "final", codec: str = "h264") -> list[str]:
     """ffmpeg video-encoder arguments for the configured encoder + profile.
     Always yuv420p (phones, browsers, YouTube)."""
+    if codec != "h264":
+        if codec not in CODECS:
+            raise ValueError(f"unknown codec {codec!r}")
+        args = _OTHER.get((encoder, codec)) or _OTHER["", codec]
+        return [*args, "-pix_fmt", "yuv420p", *(["-tag:v", "hvc1"] if codec == "hevc" else [])]
     table = _TABLE.get(encoder)
     if table is None:
         raise ValueError(f"unknown encoder {encoder!r}; one of {', '.join(ENCODERS)}")

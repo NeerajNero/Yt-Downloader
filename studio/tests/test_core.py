@@ -608,3 +608,46 @@ def test_gemini_model_chain_env(monkeypatch):
     monkeypatch.delenv("GEMINI_MODELS")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-2.0-flash")
     assert gemini.model_chain()[0] == "gemini-2.0-flash" and "gemini-2.5-flash" in gemini.model_chain()
+
+
+def test_whisper_falls_back_to_the_cpu_when_the_gpu_fails(monkeypatch):
+    from studio.core import transcribe as T
+    tried = []
+
+    def fake(path, cfg, report, should_cancel, duration):
+        tried.append((cfg.device, cfg.compute_type))
+        if cfg.device == "cuda":
+            raise RuntimeError("CUDA out of memory")
+        return {"device": cfg.device}
+
+    monkeypatch.setattr(T, "_transcribe", fake)
+    monkeypatch.setattr(T, "load_cuda_libraries", lambda: True)
+    notes = []
+    out = T.transcribe_file("a.wav", T.WhisperConfig(device="cuda", compute_type="float16"), lambda p, n: notes.append(n), lambda: False)
+    assert out["device"] == "cpu" and tried == [("cuda", "float16"), ("cpu", "int8")] and "graphics card" in notes[0]
+
+
+def test_whisper_device_is_picked_automatically(monkeypatch):
+    from studio import config
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    monkeypatch.setattr(config, "pick_encoder", lambda *_: "libx264")
+    for k in ("WHISPER_DEVICE", "WHISPER_COMPUTE", "WHISPER_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    for gpu, want in ((True, ("cuda", "float16", "large-v3-turbo")), (False, ("cpu", "int8", "small"))):
+        monkeypatch.setattr(config, "whisper_gpu", lambda gpu=gpu: gpu)
+        w = config.load_settings().whisper
+        assert (w.device, w.compute_type, w.model) == want
+    monkeypatch.setenv("WHISPER_DEVICE", "cpu")
+    monkeypatch.setattr(config, "whisper_gpu", lambda: True)
+    assert config.load_settings().whisper.device == "cpu"
+
+
+def test_codecs_and_gpu_decoding():
+    from studio.core import encoders as E
+    assert "h264_nvenc" in E.video_args("h264_nvenc")
+    assert "hevc_nvenc" in E.video_args("h264_nvenc", codec="hevc") and "hvc1" in E.video_args("h264_nvenc", codec="hevc")
+    assert "av1_nvenc" in E.video_args("h264_nvenc", codec="av1")
+    assert "libsvtav1" in E.video_args("h264_videotoolbox", codec="av1") and "libx265" in E.video_args("libx264", codec="hevc")
+    assert E.decode_args("h264_nvenc") == ["-hwaccel", "cuda"] and E.decode_args("libx264") == []
+    with pytest.raises(ValueError):
+        E.video_args("libx264", codec="vp9")

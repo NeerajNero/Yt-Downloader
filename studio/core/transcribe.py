@@ -10,11 +10,14 @@ stay compatible:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from .errors import Cancelled
+from .gpu import load_cuda_libraries
 
+log = logging.getLogger("studio.transcribe")
 Report = Callable[[float | None, str | None], None]
 ShouldCancel = Callable[[], bool]
 
@@ -23,7 +26,7 @@ ShouldCancel = Callable[[], bool]
 class WhisperConfig:
     model: str = "small"
     device: str = "cpu"            # "cpu" | "cuda"
-    compute_type: str = "int8"     # cpu: int8; GTX 1650: int8_float16
+    compute_type: str = "int8"     # cpu: int8; cuda: float16
     language: str | None = None    # None = auto-detect
     beam_size: int = 5
 
@@ -39,13 +42,28 @@ def transcribe_file(
 
     `duration` (seconds) drives the progress percentage; when None the value
     reported by faster-whisper is used. Raises Cancelled between segments.
+    A GPU that fails (memory full, driver trouble) falls back to the CPU.
     """
+    if cfg.device == "cuda":
+        try:
+            load_cuda_libraries()
+            return _transcribe(audio_path, cfg, report, should_cancel, duration)
+        except Cancelled:
+            raise
+        except (RuntimeError, ValueError, OSError) as e:
+            log.warning("Whisper failed on the GPU, using the CPU: %s", e)
+            report(None, "the graphics card failed, using the processor")
+            cfg = replace(cfg, device="cpu", compute_type="int8", model="small" if cfg.model.startswith("large") else cfg.model)
+    return _transcribe(audio_path, cfg, report, should_cancel, duration)
+
+
+def _transcribe(audio_path: str, cfg: WhisperConfig, report: Report, should_cancel: ShouldCancel, duration: float | None) -> dict:
     from faster_whisper import WhisperModel  # heavy import, keep it lazy
 
     if should_cancel():
         raise Cancelled()
 
-    report(None, f"loading whisper {cfg.model} ({cfg.device}/{cfg.compute_type})")
+    report(None, f"loading whisper {cfg.model} ({'graphics card' if cfg.device == 'cuda' else 'processor'})")
     model = WhisperModel(cfg.model, device=cfg.device, compute_type=cfg.compute_type)
 
     report(0.0, "transcribing")
@@ -78,6 +96,7 @@ def transcribe_file(
         "language": info.language,
         "duration": total,
         "model": cfg.model,
+        "device": cfg.device,
         "segments": seg_list,
     }
 

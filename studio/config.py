@@ -13,6 +13,7 @@ from pathlib import Path
 
 from studio.core.encoders import ENCODERS
 from studio.core.ffmpeg import Tools
+from studio.core.gpu import whisper_gpu
 from studio.core.transcribe import WhisperConfig
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,10 +131,13 @@ def load_settings() -> Settings:
     tools = Tools(ffmpeg_path)
     encoder = pick_encoder(env("ENCODER"), tools)
     cookies = _path(env("COOKIES_FILE"), "cookies.txt")
+    device = env("WHISPER_DEVICE") or "auto"
+    if device == "auto":
+        device = "cuda" if whisper_gpu() else "cpu"
     whisper = WhisperConfig(
-        model=env("WHISPER_MODEL") or "small",
-        device=env("WHISPER_DEVICE") or "cpu",
-        compute_type=env("WHISPER_COMPUTE") or ("int8_float16" if (env("WHISPER_DEVICE") or "cpu") == "cuda" else "int8"),
+        model=env("WHISPER_MODEL") or ("large-v3-turbo" if device == "cuda" else "small"),
+        device=device,
+        compute_type=env("WHISPER_COMPUTE") or ("float16" if device == "cuda" else "int8"),
         language=env("WHISPER_LANGUAGE") or None,
     )
     return Settings(

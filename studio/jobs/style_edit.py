@@ -9,6 +9,7 @@ import json
 import re
 
 from studio.core import beats as beats_core
+from studio.core import cutout
 from studio.core import dialogue as dlg
 from studio.core import scene_edit
 from studio.core import style_edit as core
@@ -113,11 +114,13 @@ def handle(ctx: JobContext) -> dict:
     trim = _trim(ctx, video, src)
     plan, _ = make_plan(ctx, video, src, trim, grid)
 
+    model = cutout.ensure_model(ctx.lib.work_dir) if p["half_grey"] or (p["text_behind"] and core.behind_spans(plan)) else None
     digest = hashlib.sha1(json.dumps(p, sort_keys=True).encode()).hexdigest()[:8]
     song = re.sub(r"[^\w-]+", "-", track.stem).strip("-")[:40]
     rel = ctx.lib.join(ctx.lib.join(ctx.folder_rel(video), "shorts"), f"{ctx.stem(video)[:60]}_{p['style']}_{song}_{digest}.mp4")
     core.render_plan(src, track, ctx.lib.output_path(rel), plan, ctx.tools, ctx.encoder, _part(ctx, 35, 65), ctx.should_cancel,
-                     fmt=p["format"], handle=p["handle"] or None, trim=trim, dust=_dust(ctx), music_gain=p["music_gain"] / 100)
+                     fmt=p["format"], handle=p["handle"] or None, trim=trim, dust=_dust(ctx), music_gain=p["music_gain"] / 100,
+                     codec=p["codec"], behind=p["text_behind"], half_grey=p["half_grey"], cutout_model=model)
 
     start = plan["shots"][0]["start"]
     fields = {"status": "rendered", "output_path": rel, "render_settings": {"style_edit": p, "shots": core.slots(plan)}, "job_id": ctx.id,

@@ -23,6 +23,9 @@ export interface StyleEdit {
   dialogue_start: number | null
   dialogue_end: number | null
   handle: string | null
+  text_behind: boolean            // text over the fast cuts, or the closing words, behind the character
+  half_grey: boolean              // one close-up half grey, half colour
+  codec: 'h264' | 'hevc' | 'av1'
   music_gain: number
   picks: Record<string, number>   // swapped shots: slot -> source second
 }
@@ -46,13 +49,13 @@ const AUDIO = /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i
 const KEY = 'ytstudio.styleEdit.v2'
 const CHANNEL = '@GameTechGuidess'   // the watermark until you type another one
 const DEFAULTS: StyleEdit = { style: 'bare_minimum', music: '', seed: 0, format: 'square', text: '', text_style: 'line', text_pos: 'middle', cut_text: '', end_text: '', look: 'dark',
-                              dialogue_start: null, dialogue_end: null, handle: CHANNEL, music_gain: 100, picks: {}, scene_s: 30, opening: 'scene' }
+                              dialogue_start: null, dialogue_end: null, handle: CHANNEL, music_gain: 100, picks: {}, scene_s: 30, opening: 'scene', text_behind: false, half_grey: false, codec: 'h264' }
 
 function remembered(): StyleEdit {
   try {
     const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<StyleEdit>
     return { ...DEFAULTS, style: o.style ?? 'bare_minimum', music: o.music ?? '', format: o.format ?? 'square', handle: o.handle ?? CHANNEL,
-             text_style: o.text_style ?? 'line', text_pos: o.text_pos ?? 'middle', end_text: o.end_text ?? '', look: o.look ?? 'dark', scene_s: o.scene_s ?? 30, opening: o.opening ?? 'scene' }
+             text_style: o.text_style ?? 'line', text_pos: o.text_pos ?? 'middle', end_text: o.end_text ?? '', look: o.look ?? 'dark', scene_s: o.scene_s ?? 30, opening: o.opening ?? 'scene', codec: o.codec ?? 'h264' }
   } catch { return DEFAULTS }
 }
 
@@ -94,8 +97,8 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
     setS({ ...DEFAULTS, ...loaded }); setHook(loaded.dialogue_start != null ? 'line' : 'text')
   }, [loaded])
   useEffect(() => {
-    try { localStorage.setItem(KEY, JSON.stringify({ style: s.style, music: s.music, format: s.format, handle: s.handle, text_style: s.text_style, text_pos: s.text_pos, end_text: s.end_text, look: s.look, scene_s: s.scene_s, opening: s.opening })) } catch { /* */ }
-  }, [s.style, s.music, s.format, s.handle, s.text_style, s.text_pos, s.end_text, s.look, s.scene_s, s.opening])
+    try { localStorage.setItem(KEY, JSON.stringify({ style: s.style, music: s.music, format: s.format, handle: s.handle, text_style: s.text_style, text_pos: s.text_pos, end_text: s.end_text, look: s.look, scene_s: s.scene_s, opening: s.opening, codec: s.codec })) } catch { /* */ }
+  }, [s.style, s.music, s.format, s.handle, s.text_style, s.text_pos, s.end_text, s.look, s.scene_s, s.opening, s.codec])
 
   const songs = (library ?? []).filter((v) => v.status === 'ready' && v.storage_path && AUDIO.test(v.storage_path) && !tracks.includes(v.storage_path.split('/').pop() ?? ''))
   const job = active('style_edit')
@@ -244,6 +247,7 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
                     onChange={(e) => set({ cut_text: e.target.value })} />
         )}
         <span className="muted small">{!fast ? 'Big glowing letters right after the last spoken line.' : 'Shown during the fast cuts, one row at a time. Rows change on the beat.'}</span>
+        <label className="check"><input type="checkbox" checked={s.text_behind} onChange={(e) => set({ text_behind: e.target.checked })} /> Put this text behind the character</label>
         <input type="text" maxLength={80} value={s.end_text ?? ''} placeholder={style.typedToo ? 'End text (empty shows your watermark)' : 'End text, like: follow for more (optional)'} aria-label="End text" onChange={(e) => set({ end_text: e.target.value })} />
         <div className="row wrap">
           <Segmented value={s.text_style} options={[{ value: 'line', label: 'Build up the line' }, { value: 'word', label: 'One word at a time' }]} onChange={(text_style) => set({ text_style })} />
@@ -254,6 +258,7 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
       <div className="stack" style={{ gap: 4 }}>
         <strong>Look</strong>
         <Segmented value={s.look} options={[{ value: 'dark', label: 'Dark green' }, { value: 'cool', label: 'Cool film' }, { value: 'steel', label: 'Steel' }, { value: 'faded', label: 'Faded' }, { value: 'colour', label: 'Full colour' }]} onChange={(look) => set({ look })} />
+        <label className="check"><input type="checkbox" checked={s.half_grey} onChange={(e) => set({ half_grey: e.target.checked })} /> One close-up half grey, half colour</label>
       </div>
 
       <strong>Shape and watermark</strong>
@@ -261,6 +266,7 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
         <Segmented value={s.format} options={[{ value: 'square', label: 'Square' }, { value: 'tall', label: 'Tall' }, { value: 'portrait', label: 'Vertical 9:16' }]} onChange={(format) => set({ format })} />
         <input type="text" className="grow" maxLength={40} value={s.handle ?? ''} placeholder="No watermark" aria-label="Watermark at the bottom" onChange={(e) => set({ handle: e.target.value })} />
       </div>
+      <Segmented value={s.codec} options={[{ value: 'h264', label: 'H.264, plays everywhere' }, { value: 'hevc', label: 'HEVC, smaller' }, { value: 'av1', label: 'AV1, smallest' }]} onChange={(codec) => set({ codec })} />
 
       {err && <p className="job-error">{err}</p>}
       <div className="row wrap">

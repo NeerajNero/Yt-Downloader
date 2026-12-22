@@ -26,7 +26,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import encoders
+from . import cutout, encoders
 from .beats import effective_drop
 from .captions import _ass_escape, _ass_time, subtitles_filter_path
 from .errors import Cancelled
@@ -612,7 +612,7 @@ def _cut_captions(text: str | None, cuts: list[float]) -> list[dict]:
     out = []
     for i, line in enumerate(lines[:n]):
         a, b = cuts[i * n // len(lines[:n])], cuts[(i + 1) * n // len(lines[:n])]
-        out.append({"start": a, "end": b, "words": [{**w, "s": a} for w in line], "pop": True})
+        out.append({"start": a, "end": b, "words": [{**w, "s": a} for w in line], "pop": True, "cut": True})
     return out
 
 
@@ -754,8 +754,17 @@ def shot_filter(shot: dict, w: int, h: int, fps: float, trim: tuple[float, float
     return graph + ",format=yuv420p,setsar=1[v]"
 
 
-def write_text_ass(plan: dict, path: Path, w: int, h: int, handle: str | None) -> int:
-    """Word-by-word hook text (words keep their place, key words glow) and the small handle at the bottom."""
+def behind_spans(plan: dict) -> list[tuple[float, float]]:
+    """When text sits behind the character: the rows over the fast cuts, and a scene's closing words."""
+    spans = [(c["start"], c["end"]) for c in plan["captions"] if c.get("cut")]
+    if plan.get("closing"):
+        spans.append((plan["closing"]["start"], plan["closing"]["end"]))
+    return spans
+
+
+def write_text_ass(plan: dict, path: Path, w: int, h: int, handle: str | None, layer: str = "all") -> int:
+    """Word-by-word hook text (words keep their place, key words glow) and the small handle at the bottom.
+    `layer`: "behind" writes only the text that sits behind the character (big, at head height), "front" the rest."""
     size = round(w * 0.072)
     low = plan.get("text_pos") == "low"
     align, margin_v = (2, round(h * 0.24)) if low else (5, 0)
@@ -769,12 +778,19 @@ def write_text_ass(plan: dict, path: Path, w: int, h: int, handle: str | None) -
     ev = []
     for line in plan["captions"]:
         ws = line["words"]
-        for layer in (0, 1):
+        if layer != "all" and bool(line.get("cut")) != (layer == "behind"):
+            continue
+        place = "{\\an5}" if line.get("centre") else ""
+        if layer == "behind":
+            letters = max(4, sum(len(x["w"]) + 1 for x in ws) - 1)
+            line = {**line, "size": min(w * 0.3, w * 1.3 / letters) / size}
+            place = f"{{\\an5\\q2\\pos({w // 2},{round(h * 0.3)})}}"
+        for depth in (0, 1):
             parts = []
             for word in ws:
                 ms = max(0, round((word["s"] - line["start"]) * 1000))
                 c = word.get("colour")
-                if layer == 0:     # soft glow behind the word
+                if depth == 0:     # soft glow behind the word
                     tag = f"\\bord{size * .05:.1f}\\blur{size * .2:.1f}\\shad0\\1a&HFF&\\3c{c or '&HFFFFFF'}&"
                     shown = f"\\3a&H{('90' if line.get('soft') else '30') if c else 'B0'}&"
                     hide = "\\3a&HFF&"
@@ -786,14 +802,14 @@ def write_text_ass(plan: dict, path: Path, w: int, h: int, handle: str | None) -
                 if line.get("pop"):
                     tag += "\\fscx135\\fscy135\\t(0,110,\\fscx100\\fscy100)"
                 parts.append(("\\N" if word.get("br") else "") + f"{{\\r{tag}{hide}\\t({ms},{ms + (320 if line.get('soft') else 90)},{shown})}}{_ass_escape(word['w'])}")
-            ev.append(f"Dialogue: {layer},{_ass_time(line['start'])},{_ass_time(line['end'])},Hook,,0,0,0,," + ("{\\an5}" if line.get("centre") else "") + ("{\\fad(0,280)}" if line.get("soft") else "") + " ".join(parts))
-    if plan.get("title"):
+            ev.append(f"Dialogue: {depth},{_ass_time(line['start'])},{_ass_time(line['end'])},Hook,,0,0,0,," + place + ("{\\fad(0,280)}" if line.get("soft") else "") + " ".join(parts))
+    if plan.get("title") and layer != "behind":
         ev += _title_bar(plan["title"], w, h)
-    if plan.get("shatter"):
+    if plan.get("shatter") and layer != "behind":
         ev += _shatter(plan["shatter"], size, w, h, low)
-    if plan.get("closing"):
-        ev += _closing_words(plan["closing"], w, h)
-    if handle:
+    if plan.get("closing") and layer != "front":
+        ev += _closing_words(plan["closing"], w, h, behind=layer == "behind")
+    if handle and layer != "behind":
         end = plan["total_s"] - plan["tail_frames"] / plan["fps"]
         ev.append(f"Dialogue: 2,{_ass_time(0)},{_ass_time(end)},Handle,,0,0,0,,{_ass_escape(handle)}")
     path.write_text("\n".join(head + ev) + "\n", encoding="utf-8")
@@ -843,7 +859,7 @@ def _shatter(line: dict, size: int, w: int, h: int, low: bool) -> list[str]:
     return out
 
 
-def _closing_words(closing: dict, w: int, h: int) -> list[str]:
+def _closing_words(closing: dict, w: int, h: int, behind: bool = False) -> list[str]:
     """Big wide-set glowing letters that come up out of order."""
     from .scene_edit import CLOSING_COLOUR
 
@@ -852,7 +868,8 @@ def _closing_words(closing: dict, w: int, h: int) -> list[str]:
     if len(text) > 14 and " " in text:         # two rows, split at the space nearest the middle
         at = min((i for i, c in enumerate(text) if c == " "), key=lambda i: abs(i - len(text) / 2))
         rows = [text[:at], text[at + 1:]]
-    size = round(min(w * 0.125, w * 0.86 / (max(len(r) for r in rows) * 0.86)))
+    place = f"\\pos({w // 2},{round(h * 0.3)})" if behind else ""
+    size = round(min(w * (0.19 if behind else 0.125), w * 0.86 / (max(len(r) for r in rows) * 0.86)))
     rng = random.Random(3)
     at = {(r, i): rng.uniform(0, 650) for r, row in enumerate(rows) for i in range(len(row))}
     out = []
@@ -868,7 +885,7 @@ def _closing_words(closing: dict, w: int, h: int) -> list[str]:
                     look, shown = "\\bord0\\blur0.6\\1c&HB4FAFF&\\1a&HFF&\\3a&HFF&", "\\1a&H00&"
                 part += f"{{\\r\\i0\\shad0\\fs{size}\\fsp{size * .14:.1f}{look}\\fscy55\\t({ms},{ms + 380},{shown}\\fscy100)}}{_ass_escape(c)}"
             body.append(part)
-        out.append(f"Dialogue: {layer + 5},{_ass_time(closing['start'])},{_ass_time(closing['end'])},Hook,,0,0,0,,{{\\an5\\q2}}" + "\\N".join(body))
+        out.append(f"Dialogue: {layer + 5},{_ass_time(closing['start'])},{_ass_time(closing['end'])},Hook,,0,0,0,,{{\\an5\\q2{place}}}" + "\\N".join(body))
     return out
 
 
@@ -909,9 +926,42 @@ def _duck(talk: list[list[float]] | None, low: float = 0.3) -> str:
     return f"volume='{low}+{1 - low:.2f}*min(1,{on})':eval=frame,"
 
 
+def _cut_out(plan: dict, parts: list[Path], w: int, h: int, behind: bool, half_grey: bool, model: Path, tmp: Path, tools: Tools,
+             encoder: str, report: Report, should_cancel: ShouldCancel) -> tuple[list[Path], dict[int, Path]]:
+    """(shots, masks by shot). Masks for the shots that have text behind the character; `half_grey` turns the
+    clearest close-up grey except the right half of the character."""
+    fps, shots, parts = plan["fps"], plan["shots"], list(parts)
+    edges = [0.0]
+    for sh in shots:
+        edges.append(edges[-1] + sh["frames"] / fps)
+    spans = behind_spans(plan) if behind else []
+    wanted = [i for i in range(len(shots)) if any(a < edges[i + 1] - 0.001 and b > edges[i] + 0.001 for a, b in spans)]
+    fast = [i for i, sh in enumerate(shots) if sh["part"] in ("clean", "calm") and sh.get("face", 0) > 0]
+    half = max(fast, key=lambda i: shots[i]["face"]) if half_grey and fast else None
+    made: dict[Path, Path] = {}       # a shot that plays twice is cut out once
+    for i in wanted:
+        made.setdefault(parts[i], tmp / f"mask{i:03d}.mp4")
+    todo = [{"src": src, "mask": mask, "frames": shots[parts.index(src)]["frames"], "half": False} for src, mask in made.items()]
+    if half is not None:
+        todo.append({"src": parts[half], "mask": tmp / "half.mp4", "frames": shots[half]["frames"], "half": True})
+    if not todo:
+        return parts, {}
+    cutout.make_masks(todo, w, h, fps, model, tmp, tools, lambda p, note: report(65 + (p or 0) * 0.15, note), should_cancel)
+    masks = {i: made[parts[i]] for i in wanted}
+    if half is not None:
+        out = tmp / "half-grey.mp4"
+        tools.run_progress([tools.ffmpeg, "-y", "-i", str(parts[half]), "-i", str(tmp / "half.mp4"), "-filter_complex",
+                            "[0:v]split[a][b];[a]hue=s=0,eq=contrast=1.08:brightness=-0.03[grey];[b]eq=saturation=2.4[c];[1:v]format=gray[m];[c][m]alphamerge[k];"
+                            "[grey][k]overlay=0:0,format=yuv420p[v]", "-map", "[v]", "-frames:v", str(shots[half]["frames"]), "-r", f"{fps:.4f}",
+                            *encoders.video_args(encoder, "edit"), "-loglevel", "error", str(out)], None, lambda *_: None, should_cancel)
+        parts[half] = out
+    return parts, masks
+
+
 def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools, encoder: str, report: Report,
                 should_cancel: ShouldCancel, fmt: str = "square", handle: str | None = None,
-                trim: tuple[float, float] = (0.0, 0.0), dust: Path | None = None, music_gain: float = 1.0) -> Path:
+                trim: tuple[float, float] = (0.0, 0.0), dust: Path | None = None, music_gain: float = 1.0,
+                codec: str = "h264", behind: bool = False, half_grey: bool = False, cutout_model: Path | None = None) -> Path:
     w, h = FORMATS[fmt]
     fps = plan["fps"]
     if (plan["captions"] or handle) and not tools.has_subtitles_filter():
@@ -930,7 +980,7 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
         def make(key: str) -> None:
             sh, graph = shots[todo[key]], graphs[todo[key]]
             need = sh["frames"] / fps * sh["speed"] + 0.25
-            tools.run_progress([tools.ffmpeg, "-y", "-ss", f"{sh['start']:.6f}", "-t", f"{need:.3f}", "-i", str(src), "-an", "-sn",
+            tools.run_progress([tools.ffmpeg, "-y", *encoders.decode_args(encoder), "-ss", f"{sh['start']:.6f}", "-t", f"{need:.3f}", "-i", str(src), "-an", "-sn",
                                 "-filter_complex", graph, "-map", "[v]", "-frames:v", str(sh["frames"]), "-r", f"{fps:.4f}",
                                 *encoders.video_args(encoder, "edit"), "-loglevel", "error", str(files[key])],
                                None, lambda *_: None, lambda: stop.is_set() or should_cancel())
@@ -940,12 +990,15 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
             try:
                 for n_done, fut in enumerate(as_completed([pool.submit(make, k) for k in todo]), 1):
                     fut.result()
-                    report(n_done / len(todo) * 80, f"made shot {n_done} of {len(todo)}")
+                    report(n_done / len(todo) * (65 if cutout_model and (behind or half_grey) else 80), f"made shot {n_done} of {len(todo)}")
             except BaseException:
                 stop.set()
                 pool.shutdown(wait=True, cancel_futures=True)
                 raise
         parts = [files[k] for k in keys]
+        masks: dict[int, Path] = {}
+        if cutout_model and (behind or half_grey):
+            parts, masks = _cut_out(plan, parts, w, h, behind, half_grey, cutout_model, Path(tmp), tools, encoder, report, should_cancel)
         inputs: list[str] = []
         for p in parts:
             inputs += ["-i", str(p)]
@@ -953,6 +1006,21 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
         total, tail = plan["total_s"], plan["tail_frames"] / fps
         g = ["".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}:v=1:a=0,setpts=N/({fps:.4f}*TB)[j]"]
         cur = "j"
+        if masks:             # text, then the character again on top of it
+            back = Path(tmp) / "behind.ass"
+            write_text_ass(plan, back, w, h, None, "behind")
+            at = []
+            for i, sh in enumerate(shots):
+                if i in masks:
+                    inputs += ["-i", str(masks[i])]
+                    g.append(f"[{n}:v]format=gray,settb=1/{fps:.4f},setpts=N[m{i}]")
+                    n += 1
+                else:
+                    g.append(f"color=c=black:s={w}x{h}:r={fps:.4f},format=gray,trim=end_frame={sh['frames']},settb=1/{fps:.4f},setpts=N[m{i}]")
+                at.append(f"[m{i}]")
+            g.append("".join(at) + f"concat=n={len(at)}:v=1:a=0,setpts=N/({fps:.4f}*TB)[mask];[j]split[jb][jf];[jf][mask]alphamerge[front];"
+                     f"[jb]{subtitles_filter_path(str(back))}[jt];[jt][front]overlay=0:0:shortest=1,format=yuv420p[jo]")
+            cur = "jo"
         if dust:
             inputs += ["-stream_loop", "-1", "-i", str(dust)]
             g.append(f"[{n}:v]fps={fps:.4f},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=gbrp[dust];"
@@ -964,7 +1032,7 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
             cur = "je"
         fin = f"[{cur}]tpad=stop_mode=add:stop_duration={tail:.3f}:color=black"
         ass = Path(tmp) / "text.ass"
-        if write_text_ass(plan, ass, w, h, handle):
+        if write_text_ass(plan, ass, w, h, handle, "front" if masks else "all"):
             fin += "," + subtitles_filter_path(str(ass))
         g.append(fin + ",format=yuv420p[v]")
         # sound: the song quieter under the hook, full from the first beat cut; the hook's own voice on top
@@ -986,7 +1054,7 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
             amap = "[mixed]"
         g.append(f"{amap}alimiter=limit=0.7:level=false[a]")
         cmd = [tools.ffmpeg, "-y", *inputs, "-filter_complex", ";".join(g), "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
-               *encoders.video_args(encoder, "final"), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
+               *encoders.video_args(encoder, "final", codec), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
                "-progress", "pipe:1", "-nostats", "-loglevel", "error", str(out_path)]
         try:
             tools.run_progress(cmd, total, lambda p, note: report(80 + (p or 0) * 0.2, note), should_cancel, note="putting it together")

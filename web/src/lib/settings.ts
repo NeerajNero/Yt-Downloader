@@ -12,6 +12,7 @@ export interface RenderSettings {
   caption_pos: 'bottom' | 'middle' | 'top'
   caption_style: 'karaoke' | 'typewriter' | 'pop' | 'minimal'
   resolution: '1080' | '4k'
+  codec: 'h264' | 'hevc' | 'av1'
   orientation: 'portrait' | 'landscape'
   rotate: 'none' | 'right' | 'left' | '180'
   rotate_captions: boolean
@@ -99,7 +100,7 @@ export interface RecipeSettings extends RenderSettings {
 export const DEFAULT_SETTINGS: RenderSettings = {
   style: 'blur', vivid_amount: 0, trim_x: 0, trim_y: 0, fg_crop: 0,
   captions: false, caption_source: 'auto', caption_pos: 'bottom', caption_style: 'karaoke',
-  resolution: '1080', orientation: 'portrait', rotate: 'none', rotate_captions: false,
+  resolution: '1080', codec: 'h264', orientation: 'portrait', rotate: 'none', rotate_captions: false,
   loudness: false, zoom: 'none', look: 'none', look_sharp: 50, grade: 'none',
   music: '', music_gain: 60, duck: 'medium', source_audio: 'keep', source_gain_db: 0,
   watermark: null, sfx: [], zoom_markers: [], shake_markers: [], playback: 'forward', reverse_speed: 1,

@@ -74,7 +74,7 @@ def edit_copy(src: Path, out_path: Path, tools: Tools, encoder: str,
     that can't play the VP9/AV1 mkv source."""
     duration = tools.probe_duration(src)
     cmd = [
-        tools.ffmpeg, "-y", "-i", str(src),
+        tools.ffmpeg, "-y", *encoders.decode_args(encoder), "-i", str(src),
         *encoders.video_args(encoder, "edit"), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
         "-progress", "pipe:1", "-nostats", "-loglevel", "error",
         str(out_path),
@@ -131,7 +131,7 @@ def clip_pack(src: Path, out_dir: Path, scenes: dict, tools: Tools, encoder: str
         # Fast profile: these are editing intermediates (re-encoded again
         # in DaVinci), so speed matters more than compression efficiency.
         cmd = [
-            tools.ffmpeg, "-y", "-ss", str(cs), "-i", str(src),
+            tools.ffmpeg, "-y", *encoders.decode_args(encoder), "-ss", str(cs), "-i", str(src),
             "-t", str(round(ce - cs, 3)),
             *encoders.video_args(encoder, "fast"), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
             "-loglevel", "error", str(out),
@@ -196,7 +196,7 @@ def tighten(src: Path, out_path: Path, tools: Tools, encoder: str,
     graph = ";".join(parts) + f";{concat_in}concat=n={len(keeps)}:v=1:a=1[v][a]"
 
     cmd = [
-        tools.ffmpeg, "-y", "-i", str(src),
+        tools.ffmpeg, "-y", *encoders.decode_args(encoder), "-i", str(src),
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
         *encoders.video_args(encoder, "fast"), *encoders.AUDIO_ARGS, *encoders.MP4_ARGS,
         "-progress", "pipe:1", "-nostats", "-loglevel", "error",

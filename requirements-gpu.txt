@@ -1,0 +1,3 @@
+# NVIDIA only: lets Whisper transcribe on the graphics card. run.bat / run.sh install it when they find one.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

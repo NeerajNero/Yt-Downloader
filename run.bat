@@ -45,6 +45,20 @@ if errorlevel 1 (
   if errorlevel 1 exit /b 1
 )
 
+rem --- NVIDIA GPU: libraries that let Whisper run on it (optional) ------------------
+where nvidia-smi >nul 2>nul
+if errorlevel 1 goto :gpu_ready
+if exist venv\Lib\site-packages\nvidia\cublas\bin\cublas64_12.dll goto :whisper_gpu_ready
+echo Installing the NVIDIA libraries for faster transcripts, about 1.2 GB, once only...
+venv\Scripts\pip install --no-cache-dir -q -r requirements-gpu.txt
+if errorlevel 1 echo Could not install them. Transcripts will use the processor instead.
+:whisper_gpu_ready
+rem Character cutouts on the GPU. Kept apart: it would overwrite the app's own onnxruntime.
+if exist venv\cutout\onnxruntime goto :gpu_ready
+venv\Scripts\pip install --no-cache-dir -q --no-deps --target venv\cutout onnxruntime-directml==1.24.4
+if errorlevel 1 echo Could not install the cutout library. Cutouts will use the processor instead.
+:gpu_ready
+
 rem --- web app build ------------------------------------------------------------
 if not exist web\dist\index.html (
   where npm >nul 2>nul
