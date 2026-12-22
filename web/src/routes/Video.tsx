@@ -8,6 +8,7 @@ import Timeline from '../components/video/Timeline'
 import ClipsSection from '../components/video/sections/ClipsSection'
 import EditPanel from '../components/video/sections/EditPanel'
 import Prepare from '../components/video/sections/Prepare'
+import StyleSection, { type StyleEdit } from '../components/video/sections/StyleSection'
 import ToolsSection from '../components/video/sections/ToolsSection'
 import { deleteVideo, enqueue, fetchJson, fileUrl, requestPreview, updateVideo, type Dialogue, type ManualCaptions, type Scenes, type Tags, type Transcript } from '../lib/api'
 import { bytes, duration, resolution } from '../lib/format'
@@ -17,7 +18,7 @@ import { DEFAULT_SETTINGS, fromStored, getLivePreview, getSafeArea, setLivePrevi
 import { montageLayout, outputToSource, sourceToOutput, type LayoutShot, type TimelineTicks } from '../lib/snap'
 import type { Clip, VideoDetail } from '../lib/types'
 
-type Mode = 'prepare' | 'clips' | 'edit' | 'tools'
+type Mode = 'prepare' | 'style' | 'clips' | 'edit' | 'tools'
 const ACTIVE = new Set(['queued', 'claimed', 'running', 'cancel_requested'])
 const GUIDE_KEY = 'ytstudio.guide.video'
 
@@ -64,6 +65,7 @@ function VideoEditor({ id }: { id: string }) {
   const [clipPack, setClipPack] = useState<{ file: string; start: number; end: number }[] | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [styleEdit, setStyleEdit] = useState<StyleEdit | null>(null)
   const [noteDraft, setNoteDraft] = useState<string | null>(null)
   const [guide, setGuide] = useState(() => { try { return !localStorage.getItem(GUIDE_KEY) } catch { return false } })
 
@@ -116,6 +118,13 @@ function VideoEditor({ id }: { id: string }) {
     if (!wantClip || !video) return
     const c = video.clips.find((x) => x.id === wantClip)
     if (!c) return
+    const made = (c.render_settings as { style_edit?: StyleEdit } | null)?.style_edit
+    if (made) {
+      // A style edit isn't a range or montage: reopen the Style tab with its choices.
+      setStyleEdit(made)
+      params.delete('clip'); params.set('tab', 'style'); setParams(params, { replace: true })
+      return
+    }
     setRange({ start: c.start_s, end: c.end_s })
     if (c.render_settings) setSettings(fromStored(c.render_settings))
     setRecipeId((c.render_settings as { recipe_id?: string } | null)?.recipe_id ?? null)
@@ -331,6 +340,7 @@ function VideoEditor({ id }: { id: string }) {
   const prepCount = ['transcript', 'scenes', 'dialogue', 'tags'].filter((k) => !asset(k)).length
   const tabs: { value: Mode; label: string; badge?: string | number | null }[] = [
     { value: 'prepare', label: 'Prepare', badge: prepCount || null },
+    { value: 'style', label: 'Style edit' },
     { value: 'clips', label: 'Clips', badge: video.clips.length || null },
     { value: 'edit', label: 'Edit' },
     { value: 'tools', label: 'Tools' },
@@ -401,6 +411,7 @@ function VideoEditor({ id }: { id: string }) {
         )}
 
         {mode === 'prepare' && <Prepare video={video} active={active} run={(t, pl, ok) => void run(t, pl, ok)} prepareAll={() => void prepareAll()} />}
+        {mode === 'style' && <StyleSection video={video} dialogue={dialogue} active={active} run={(t, pl, ok) => void run(t, pl, ok)} loaded={styleEdit} playhead={playhead} onSeek={pauseAt} />}
         {mode === 'clips' && (
           <ClipsSection video={video} plan={plan} active={active} run={(t, pl, ok) => void run(t, pl, ok)} autoShorts={() => void autoShorts()}
                         onUse={useClip} onRender={(c) => renderRange(c.start_s, c.end_s, c.id)}

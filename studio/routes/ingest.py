@@ -3,6 +3,7 @@ beds and watermark images.
 
   POST /api/upload?filename=&note=&pipeline=   -> video record (status ready)
   GET/POST /api/music                           <library>/.music (upload queues a beats job)
+  POST     /api/music/from-video/{id}           copy a downloaded song into .music
   GET      /api/music/{name}/beats              the track's beat grid (404 until analysed)
   PATCH    /api/music/{name}/beats              {"drop_s_manual": seconds | null} override
   POST     /api/music/beats/rescan              queue beats for tracks missing a current grid
@@ -13,9 +14,11 @@ beds and watermark images.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from studio import context, pipeline
@@ -77,6 +80,14 @@ async def _store_upload(request: Request, d: Path, name: str, allowed: set[str],
     return safe
 
 
+def _keep_sound(src: Path, dest: Path) -> None:
+    r = subprocess.run([context.app.tools.ffmpeg, "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "192k", str(dest)],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        dest.unlink(missing_ok=True)
+        raise fail("Couldn't find any sound in that video.")
+
+
 @router.get("/music")
 def music_list():
     return context.app.lib.music_names()
@@ -84,9 +95,45 @@ def music_list():
 
 @router.post("/music")
 async def music_upload(request: Request, filename: str = Query(...)):
-    name = await _store_upload(request, context.app.lib.music_dir(), filename, AUDIO_EXTS, "Not a supported audio file.")
+    d = context.app.lib.music_dir()
+    if Path(filename).suffix.lower() in FX_EXTS:      # a song saved as a video: keep its sound
+        part = d / await _store_upload(request, d, f".{media.safe_stem(filename)}.part{Path(filename).suffix}", FX_EXTS, "")
+        name = f"{media.safe_stem(filename)}.m4a"
+        try:
+            await run_in_threadpool(_keep_sound, part, d / name)
+        finally:
+            part.unlink(missing_ok=True)
+    else:
+        name = await _store_upload(request, d, filename, AUDIO_EXTS, "Not a supported audio file.")
     made = pipeline.ensure_beats([name])
     return {"ok": True, "name": name, "beats_job_id": made[0]["id"] if made else None}
+
+
+@router.post("/music/from-video/{video_id}")
+def music_from_video(video_id: str):
+    """Make a downloaded song (an audio item in the library) usable as music."""
+    app = context.app
+    video = app.store.get_video(video_id)
+    if video is None:
+        raise fail("Video not found (removed from the library?)", 404)
+    rel = video.get("storage_path") or ""
+    if Path(rel).suffix.lower() not in AUDIO_EXTS:
+        raise fail("That item isn't an audio file.")
+    src = app.lib.resolve(rel)
+    if not src.is_file():
+        raise fail("The song's file is missing on disk.", 404)
+    d = app.lib.music_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    dest, n = d / src.name, 2
+    while dest.exists() and dest.stat().st_size != src.stat().st_size:   # another song with the same name
+        dest = d / f"{src.stem} ({n}){src.suffix}"
+        n += 1
+    if not dest.exists():
+        part = d / f".{dest.name}.part"
+        shutil.copyfile(src, part)
+        part.replace(dest)
+    pipeline.ensure_beats([dest.name])
+    return {"ok": True, "name": dest.name}
 
 
 def _track_name(name: str) -> str:

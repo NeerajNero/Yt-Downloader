@@ -55,7 +55,7 @@ export default function ClipsList({ clips, jobs, onUse, onRender, nowTime, onSee
             <div className="clip-actions">
               <button className="btn small" onClick={() => onUse(c)}>Use</button>
               {onPeak && <button className="btn small" onClick={() => onPeak(c)} title="Set the peak at the player's position; sets the playbook range around it unless you've edited the range">Peak at playhead</button>}
-              {!job && <button className="btn small" onClick={() => onRender(c)}>{c.output_path ? 'Re-render' : 'Render'}</button>}
+              {!job && c.origin !== 'style' && <button className="btn small" onClick={() => onRender(c)}>{c.output_path ? 'Re-render' : 'Render'}</button>}
               {c.output_path && <a className="btn small accent" href={fileUrl(c.output_path)} target="_blank" rel="noreferrer">Play</a>}
               {c.output_path && c.status === 'rendered' && (
                 <button className="btn small" onClick={() => void setClipStatus(c.id, 'approved')}>Approve</button>

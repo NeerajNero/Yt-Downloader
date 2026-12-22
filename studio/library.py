@@ -46,6 +46,7 @@ SIDECAR_SUFFIX = {
     "tags": ".tags.json",
     "clips": ".clips.json",
     "enhancement": ".enhancement.json",
+    "shots": ".shots.json",      # style edits: per-shot picture analysis (a cache, not an asset)
 }
 # asset kind -> how to find it next to <stem>. None = handled specially below.
 ASSET_FILES = {

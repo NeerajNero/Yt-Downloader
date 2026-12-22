@@ -5,7 +5,7 @@ render payload are rejected so a typo can't silently drop a setting."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -297,6 +297,76 @@ class StylePayload(BaseModel):
     url: str | None = None
 
 
+class StyleEditPayload(BaseModel):
+    """A finished short in a fixed style (studio/core/style_edit.py STYLES)."""
+    style: Literal["bare_minimum", "like_a_taxi", "emotional", "flashy"] = "bare_minimum"
+    music: str                                   # file name in <library>/.music
+    seed: int = Field(0, ge=0, le=1_000_000)     # 0 = the best shots; others trade some for runners-up
+    format: Literal["square", "tall", "portrait"] = "square"
+    text: str | None = Field(None, max_length=200)   # hook lines split by / or a new line; *word* = coloured
+    text_style: Literal["line", "word"] = "line"     # the line builds up | one word at a time in changing colours
+    text_pos: Literal["middle", "low"] = "middle"
+    cut_text: str | None = Field(None, max_length=400)   # one line per row, spread over the beat cuts
+    end_text: str | None = Field(None, max_length=80)    # shown on black at the end
+    look: Literal["dark", "colour", "cool", "faded", "steel"] = "dark"
+    opening: Literal["scene", "text"] = "scene"      # flashy: start on a spoken scene, or on slow shots with typed text
+    scene_s: float = Field(30, ge=12, le=50)         # emotional, flashy: about how long the spoken scene runs
+    # swapped shots: slot (hook1.., cover1.., 1..15) -> source second it starts at
+    picks: dict[Literal["hook1", "hook2", "hook3", "1", "2", "3", "4", "5", "6", "7", "8",
+                        "9", "10", "11", "12", "13", "14", "15",
+                        "cover1", "cover2", "cover3", "cover4", "cover5", "cover6"], Annotated[float, Field(ge=0)]] = Field(default_factory=dict)
+    dialogue_start: float | None = Field(None, ge=0)  # source seconds: a spoken line as the hook
+    dialogue_end: float | None = Field(None, ge=0)
+    handle: str | None = Field(None, max_length=40)
+    music_gain: float = Field(100, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if not self.music or self.music != Path(self.music).name or self.music.startswith("."):
+            raise ValueError("Pick a song first.")
+        if (self.dialogue_start is None) != (self.dialogue_end is None):
+            raise ValueError("Give both a start and an end for the spoken line.")
+        if self.dialogue_start is not None and self.dialogue_end <= self.dialogue_start:
+            raise ValueError("The spoken line must end after it starts.")
+        self.text = (self.text or "").strip() or None
+        self.handle = (self.handle or "").strip() or None
+        self.end_text = (self.end_text or "").strip() or None
+        rows = [r.strip() for r in (self.cut_text or "").splitlines() if r.strip()]
+        most = {"bare_minimum": 16, "like_a_taxi": 12, "emotional": 2, "flashy": 15}[self.style]
+        if len(rows) > most and self.style == "emotional":
+            raise ValueError("The closing words can have at most 2 rows.")
+        if len(rows) > most:
+            raise ValueError(f"Text during the cuts can have at most {most} rows, one per cut.")
+        self.cut_text = "\n".join(rows) or None
+        return self
+
+
+class StyleTextPayload(BaseModel):
+    """Text ideas for the style edit these choices would make."""
+    style: Literal["bare_minimum", "like_a_taxi", "emotional", "flashy"] = "bare_minimum"
+    music: str | None = None
+    seed: int = Field(0, ge=0, le=1_000_000)
+    # swapped shots: slot (hook1.., cover1.., 1..15) -> source second it starts at
+    picks: dict[Literal["hook1", "hook2", "hook3", "1", "2", "3", "4", "5", "6", "7", "8",
+                        "9", "10", "11", "12", "13", "14", "15",
+                        "cover1", "cover2", "cover3", "cover4", "cover5", "cover6"], Annotated[float, Field(ge=0)]] = Field(default_factory=dict)
+    dialogue_start: float | None = Field(None, ge=0)
+    dialogue_end: float | None = Field(None, ge=0)
+    opening: Literal["scene", "text"] = "scene"
+    scene_s: float = Field(30, ge=12, le=50)
+    idea: str | None = Field(None, max_length=200)     # what the editor is after, in their words
+    handle: str | None = Field(None, max_length=40)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.music and self.music != Path(self.music).name:
+            raise ValueError("music must be a file in the music folder.")
+        if self.dialogue_start is None or self.dialogue_end is None or self.dialogue_end <= self.dialogue_start:
+            self.dialogue_start = self.dialogue_end = None
+        self.idea = (self.idea or "").strip() or None
+        return self
+
+
 class BeatsPayload(BaseModel):
     """Beat grid for one track in <library>/.music (file name, no path)."""
     name: str
@@ -325,6 +395,8 @@ PAYLOADS: dict[str, type[BaseModel]] = {
     "convert": ConvertPayload,
     "enhance": EnhancePayload,
     "render": RenderPayload,
+    "style_edit": StyleEditPayload,
+    "style_text": StyleTextPayload,
     "clippack": ClipPackPayload,
     "tighten": TightenPayload,
     "suggest": SuggestPayload,
@@ -338,7 +410,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
 }
 
 # Job types that need a video_id.
-NEEDS_VIDEO = {"transcribe", "scenes", "borders", "convert", "render", "clippack",
+NEEDS_VIDEO = {"style_edit", "style_text", "transcribe", "scenes", "borders", "convert", "render", "clippack",
                "tighten", "suggest", "postkit", "plan", "dialogue", "tags", "preview", "enhance"}
 
 

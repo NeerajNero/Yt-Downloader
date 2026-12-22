@@ -113,6 +113,15 @@ export const uploadMusic = (file: File) =>
   fetch(`/api/music?filename=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
     .then(check).then((r) => r.json() as Promise<{ name: string }>)
 
+/** Copy a downloaded song (an audio item in the library) into .music and queue its beats. */
+export const musicFromVideo = (videoId: string) => post<{ name: string }>(`/api/music/from-video/${videoId}`)
+
+/** A small still of the source at `t` seconds, and other moments a style edit could use (studio/routes/style_edit.py). */
+export const frameUrl = (videoId: string, t: number) => `/api/videos/${videoId}/frame?t=${Math.max(0, t).toFixed(2)}`
+export interface Moment { start: number; score: number; face: boolean }
+export const listMoments = (videoId: string, length: number) =>
+  fetch(`/api/videos/${videoId}/moments?length=${length.toFixed(2)}`).then(check).then((r) => r.json() as Promise<Moment[]>)
+
 export const listFx = () => fetch('/api/fx').then(check).then((r) => r.json() as Promise<string[]>)
 export const uploadFx = (file: File) =>
   fetch(`/api/fx?filename=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
