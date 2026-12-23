@@ -137,6 +137,76 @@ def exact_cuts(src: Path, segs: list[dict], tools: Tools, fps: float = 60.0) -> 
     return out
 
 
+def own_story(moments: list[dict], words: list[dict], closing: bool = False, hold: float | None = None,
+              duration: float | None = None) -> dict:
+    """The user's own moments, in their order, as a scene of several pieces. The last one is stretched so closing words
+    have time, or cut right after its last word when the style wants the drop there (`hold`)."""
+    pieces = [{"start": float(m["start"]), "end": min(float(m["end"]), duration or 1e9)} for m in moments]
+    pieces = [p for p in pieces if p["end"] - p["start"] >= 0.3]
+    if not pieces:
+        raise RuntimeError("Those moments are outside this video. Pick them again.")
+    last = pieces[-1]
+    said = [w["e"] for w in words if last["start"] - 0.05 <= w["s"] < last["end"]]
+    if said and closing:
+        last["end"] = max(last["end"], min(max(said) + CLOSING_S, duration or 1e9))
+    elif said and hold is not None and last["end"] - max(said) < 1.0:
+        last["end"] = max(last["start"] + 0.3, min(last["end"], max(said) + hold))
+    return {"start": min(p["start"] for p in pieces), "end": max(p["end"] for p in pieces), "pieces": pieces,
+            "said_end": min(max(said), last["end"]) if said else last["end"]}
+
+
+def own_segments(analysis: dict, story: dict) -> list[dict]:
+    """`segments` for every piece. Dark moments stay: they were picked on purpose."""
+    return [{**s, "cover": False, "piece": i} for i, p in enumerate(story["pieces"]) for s in segments(analysis, p["start"], p["end"])]
+
+
+def lay_out(scene: dict, segs: list[dict], words: list[dict] | None, fps: float) -> dict:
+    """The scene on the edit's own clock: frame edges of its shots, where each starts in the source, the words moved
+    along, and when someone talks. One passage of the source, or several pieces in the user's order."""
+    pieces = scene.get("pieces") or [{"start": scene["start"], "end": min(scene["end"], segs[-1]["end"])}]
+    edges, starts, moved, sound, at = [0], [], [], [], 0
+    said = 0.0
+    for i, p in enumerate(pieces):
+        own = [s for s in segs if s.get("piece", 0) == i]
+        a, b = p["start"], min(p["end"], own[-1]["end"])
+        n = round((b - a) * fps)
+        for s in own:
+            starts.append(round(a + (edges[-1] - at) / fps, 6))
+            edges.append(at + (n if s is own[-1] else min(n, round((s["end"] - a) * fps))))
+        stop = min(b, scene["said_end"] + 0.4) if i == len(pieces) - 1 else b
+        moved += [{**w, "s": w["s"] - a + at / fps, "e": min(w["e"], b) - a + at / fps, "piece": i} for w in words or [] if a - 0.05 <= w["s"] < stop]
+        sound.append({"start": round(a, 3), "length": round(n / fps, 6)})
+        said = at / fps + scene["said_end"] - a
+        at += n
+    # the scene's own sound drops back between the lines, so its music doesn't fight the song
+    talk: list[list[float]] = []
+    for w in moved:
+        x, y = max(0.0, w["s"] - 0.15), w["e"] + 0.25
+        if x >= said:
+            continue
+        if talk and x - talk[-1][1] < 0.4:
+            talk[-1][1] = round(y, 3)
+        else:
+            talk.append([round(x, 3), round(y, 3)])
+    ends = [sum(x["length"] for x in sound[:i + 1]) for i in range(len(sound))]
+    captions = [c for i, end in enumerate(ends)
+                for c in caption_lines([w for w in moved if w["piece"] == i], 0.0, min(end, said + 0.4) if i == len(ends) - 1 else end)]
+    return {"edges": edges, "starts": starts, "frames": at, "said": said, "captions": captions,
+            "dialogue": {"start": sound[0]["start"], "talk": talk, "pieces": sound}}
+
+
+def scene_shots(segs: list[dict], laid: dict, look: str) -> list[dict]:
+    """The scene's shots, untouched and at full speed."""
+    return [{**{x: s[x] for x in ("cx", "cy", "lum", "face")}, "start": t, "frames": b - a, "speed": 1.0, "part": "scene", "entry": "none",
+             "exit": "none", "slot": "line", "look": look, "frame": False}
+            for s, t, a, b in zip(segs, laid["starts"], laid["edges"], laid["edges"][1:]) if b > a]
+
+
+def title_bar(text: str | None, hook: float) -> dict | None:
+    title = _title(text)
+    return {"lines": title, "start": TITLE_S[0], "end": min(TITLE_S[1], hook)} if title and hook > 1.6 else None
+
+
 def _close_ups(analysis: dict, need: list[float], tags: list[dict] | None, seed: int, used: set[int]) -> list[dict]:
     """A different close-up for every slot, in story order. Short slots also take shots too brief for the long ones."""
     longest = max(need)
@@ -210,9 +280,8 @@ def build_plan(analysis: dict, grid: dict | None, style: str, scene: dict, segs:
     """`scene` from choose_scene, `segs` from segments (or exact_cuts)."""
     st, picks = S.STYLES[style], picks or {}
     slow = max(st["hook_speed"], min(1.0, 24 / src_fps)) if src_fps else st["hook_speed"]
-    d0 = scene["start"]
-    end = min(scene["end"], segs[-1]["end"])
-    hook_f = round((end - d0) * fps)
+    laid = lay_out(scene, segs, words, fps)
+    hook_f = laid["frames"]
     hook = hook_f / fps
     anchor, anchored_on = S.music_anchor(grid, hook)
     if st.get("pattern"):
@@ -224,16 +293,17 @@ def build_plan(analysis: dict, grid: dict | None, style: str, scene: dict, segs:
     anchor = times[0]
 
     # the calm shots: covers for black stretches first, then the ones after the scene
-    edges = [0, *(round((s["end"] - d0) * fps) for s in segs[:-1]), hook_f]
+    edges = laid["edges"]
+    pieces = scene.get("pieces") or [scene]
     covers = [i for i, s in enumerate(segs) if s["cover"]][:st["covers"]]
     after = [b - a for a, b in zip(frames, frames[1:])]
     need = [*((edges[i + 1] - edges[i]) / fps * slow for i in covers), *([] if fast else [n / fps * slow for n in after])]
-    used = {i for i, sh in enumerate(analysis["shots"]) if sh["start"] < scene["end"] and sh["end"] > d0}
+    used = {i for i, sh in enumerate(analysis["shots"]) if any(sh["start"] < p["end"] and sh["end"] > p["start"] for p in pieces)}
     calm: list[dict] = []
     for n, seconds in enumerate(need):
         options = S.windows(analysis["shots"], seconds, tags, wide=True) or S.windows(analysis["shots"], min(seconds, 0.6), tags)
         free = [c for c in options if c["shot"] not in used]
-        near = [c for c in free if abs(c["start"] - d0) < SPAN_S]      # the same part of the story
+        near = [c for c in free if any(abs(c["start"] - p["start"]) < SPAN_S for p in pieces)]      # the same part of the story
         c = S.pick(near or free or options, 1, seed + n if seed else 0)[0]
         used.add(c["shot"])
         calm.append(c)
@@ -255,7 +325,7 @@ def build_plan(analysis: dict, grid: dict | None, style: str, scene: dict, segs:
             c = S._swap(analysis, calm[j], picks.get(slot), need[j])
             shots.append({**{x: c[x] for x in keep}, "frames": n, "speed": slow, "part": "calm", "entry": "none", "slot": slot})
         else:
-            shots.append({**{x: s[x] for x in keep}, "start": round(d0 + edges[i] / fps, 6), "frames": n, "speed": 1.0, "part": "scene", "entry": "none", "slot": "line"})
+            shots.append({**{x: s[x] for x in keep}, "start": laid["starts"][i], "frames": n, "speed": 1.0, "part": "scene", "entry": "none", "slot": "line"})
     for i, n in enumerate(after):
         c = S._swap(analysis, calm[len(covers) + i], picks.get(str(i + 1)), need[len(covers) + i])
         shots.append({**{x: c[x] for x in keep}, "frames": n, "speed": 1.0 if fast else slow, "part": "clean" if fast else "calm",
@@ -266,7 +336,7 @@ def build_plan(analysis: dict, grid: dict | None, style: str, scene: dict, segs:
         for a, b in zip(shots, shots[1:]):
             a["exit"] = b["entry"] if b["entry"] in S.EXITS and a["part"] == "clean" else "none"
 
-    captions = caption_lines(words or [], d0, scene["said_end"] + 0.4)
+    captions = laid["captions"]
     if text_style == "word":
         captions = S.one_word_at_a_time(captions)
     end_s = frames[-1] / fps
@@ -279,22 +349,11 @@ def build_plan(analysis: dict, grid: dict | None, style: str, scene: dict, segs:
     if end_lines:
         captions.append({"start": end_s + 0.1, "end": end_s + tail_f / fps, "words": [{**w, "s": end_s + 0.1, **({"colour": S.SIGN_COLOUR} if st.get("sign_off") else {})} for w in end_lines[0]], "centre": True})
     closing = " ".join(w["w"] for ln in S.parse_lines(cut_text) for w in ln)
-    said = scene["said_end"] - d0
-    title = _title(text)
-    # the scene's own sound drops back between the lines, so its music doesn't fight the song
-    talk: list[list[float]] = []
-    for w in words or []:
-        a, b = w["s"] - d0 - 0.15, w["e"] - d0 + 0.25
-        if b <= 0 or a >= said:
-            continue
-        if talk and a - talk[-1][1] < 0.4:
-            talk[-1][1] = round(b, 3)
-        else:
-            talk.append([round(max(0.0, a), 3), round(b, 3)])
+    said = laid["said"]
     return {"style": style, "fps": fps, "seed": seed, "shots": shots, "captions": captions, "text_pos": text_pos, "hook_s": round(hook, 3),
             "tail_frames": tail_f, "total_s": round((frames[-1] + tail_f) / fps, 3), "beats_per_cut": k,
             "music": {"seek_s": round(max(0.0, anchor - hook), 3), "delay_s": round(max(0.0, hook - anchor), 3), "anchored_on": anchored_on},
-            "dialogue": {"start": round(d0, 3), "talk": talk}, "ramp_s": min(1.6, max(0.12, hook - said)),
+            "dialogue": laid["dialogue"], "ramp_s": min(1.6, max(0.12, hook - said)),
             "shatter": shatter, "soft_frame": bool(st.get("soft_frame")),
-            "title": {"lines": title, "start": TITLE_S[0], "end": min(TITLE_S[1], hook)} if title else None,
+            "title": title_bar(text, hook),
             "closing": {"text": closing.upper(), "start": round(said + 0.15, 3), "end": round(hook, 3)} if closing and hook - said > 0.8 else None}

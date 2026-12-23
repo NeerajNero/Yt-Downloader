@@ -29,7 +29,7 @@ from studio.library import now_iso
 
 log = logging.getLogger("queue")
 
-HEAVY = {"render", "style_edit", "convert", "clippack", "tighten", "transcribe", "scenes", "borders"}
+HEAVY = {"render", "style_edit", "resolve", "convert", "clippack", "tighten", "transcribe", "scenes", "borders"}
 PREVIEW = {"preview"}
 ENHANCEMENT = {"enhance"}
 ACTIVE = ("queued", "running", "cancel_requested")

@@ -6,7 +6,10 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // No offline copy: the app only works with the server on this PC, and a saved copy kept showing the page from
+      // before an update. This sw.js removes the one older versions installed, then reloads the page.
+      selfDestroying: true,
+      injectRegister: null,
       manifest: {
         name: 'YT Studio',
         short_name: 'YT Studio',
@@ -19,11 +22,6 @@ export default defineConfig({
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
-      },
-      workbox: {
-        // Never cache API responses — live data only.
-        navigateFallbackDenylist: [/^\/api\//],
-        runtimeCaching: [],
       },
     }),
   ],

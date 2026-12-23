@@ -474,3 +474,14 @@ def test_pipeline_fans_out(client: TestClient, tmp_path):
     assert any(p.get("captions") for p in payloads)  # 30 words -> captions kept
     for r in renders:
         app.queue.cancel(r["id"])
+
+
+def test_the_page_is_never_served_stale(client: TestClient):
+    dist = context.app.settings.web_dist
+    (dist / "assets").mkdir(parents=True, exist_ok=True)
+    (dist / "index.html").write_text("page")
+    (dist / "assets" / "index-abc.js").write_text("code")
+    assert client.get("/").headers["cache-control"] == "no-cache"
+    assert client.get("/video/1").text == "page"
+    assert "immutable" in client.get("/assets/index-abc.js").headers["cache-control"]
+    assert client.get("/assets/index-gone.js").status_code == 404

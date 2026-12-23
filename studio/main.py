@@ -83,8 +83,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="The web app isn't built yet — run run.sh / run.bat once, or `cd web && npm run build`.")
         target = (dist / path).resolve() if path else index
         if path and dist.resolve() in target.parents and target.is_file():
-            return FileResponse(target)
-        return FileResponse(index)
+            # built files have a hash in their name; the rest is asked for again, so an update shows on the next load
+            fresh = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+            return FileResponse(target, headers={"Cache-Control": fresh})
+        if path.startswith("assets/"):
+            raise HTTPException(status_code=404, detail="no such file")
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return app
 

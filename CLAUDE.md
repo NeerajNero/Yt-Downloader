@@ -96,6 +96,13 @@ docs/PLAYBOOK.md   the Shorts rules the Phase 1 features implement (peak, drop, 
   keeps its own cuts and voices, so its shots start at source time and must stay in sync; black stretches get a
   `coverN` slot. They need a transcript. Flashy (`moves` in its entry) ends the scene on the drop and cuts fast
   close-ups after it; with `opening: "text"` it skips the scene and is planned by `style_edit.build_plan`. Sources over 20 minutes are only analysed around the scene.
+- Own moments (`opening: "moments"`, any style): the payload's `moments` (source start / end, in playing order) are the hook.
+  `scene_edit.own_story` → `own_segments` → `lay_out` put pictures, words and sound on the edit's clock; the plan's
+  `dialogue.pieces` tells the renderer which stretches of source sound to join. Every piece keeps its own source cuts.
+- Send to Resolve (`core/resolve.py`, job `resolve` on a style edit's `clip_id`): plans the edit again from its saved payload and
+  writes `<folder>/resolve/<name>/` (a new folder each time) with clean shots with handles, shots with effects, voices, song,
+  captions.srt and an FCPXML 1.8. All files have the timeline's frame rate, so every time in it is a whole frame. It is a file
+  because the free Resolve can't be scripted. `routes/files.py` has the older plain clip-range timeline.
 - GPU: `encoders.decode_args(encoder)` goes before a source's `-i`; codecs besides H.264 are for finished videos only.
   Cutouts (`core/cutout.py`, worker process `cutout_worker.py`) mask finished shots, so they line up with every effect.
   `venv/cutout` holds onnxruntime-directml apart from the app's onnxruntime, because the two overwrite each other.

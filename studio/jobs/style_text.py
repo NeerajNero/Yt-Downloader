@@ -25,8 +25,8 @@ def handle(ctx: JobContext) -> dict:
     src = ctx.source_file(video)
     plan, _ = make_plan(ctx, video, src, _trim(ctx, video, src), ctx.lib.read_beats(p["music"]) if p["music"] else None, exact=False)
     if transcript and edit.STYLES[p["style"]].get("scene") and plan["dialogue"]:      # only what is said in the scene
-        a, b = plan["dialogue"]["start"], plan["dialogue"]["start"] + plan["hook_s"]
-        transcript = {**transcript, "segments": [s for s in transcript["segments"] if s["end"] > a and s["start"] < b]}
+        spans = [(x["start"], x["start"] + x["length"]) for x in plan["dialogue"].get("pieces") or [{"start": plan["dialogue"]["start"], "length": plan["hook_s"]}]]
+        transcript = {**transcript, "segments": [s for a, b in spans for s in transcript["segments"] if s["end"] > a and s["start"] < b]}
     ctx.report(None, "writing ideas")
     out = core.suggest(src, video["title"], p["style"], edit.slots(plan), transcript, p["idea"], p["handle"], ctx.tools, ctx.should_cancel,
                        on_retry=lambda n: ctx.report(None, n))

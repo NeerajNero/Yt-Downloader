@@ -106,7 +106,7 @@ class JobContext:
 Handler = Callable[[JobContext], dict[str, Any]]
 
 JOB_TYPES = ["download", "transcribe", "scenes", "borders", "convert", "render",
-             "style_edit", "style_text", "clippack", "tighten", "suggest", "postkit", "style", "plan", "dialogue", "tags", "beats", "preview", "enhance", "noop"]
+             "style_edit", "style_text", "resolve", "clippack", "tighten", "suggest", "postkit", "style", "plan", "dialogue", "tags", "beats", "preview", "enhance", "noop"]
 
 
 def get_handler(job_type: str) -> Handler:

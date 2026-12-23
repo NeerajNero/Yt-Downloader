@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { fileUrl, listMusic, musicFromVideo, uploadMusic, type Dialogue } from '../../../lib/api'
+import { enqueue, fileUrl, listMusic, musicFromVideo, uploadMusic, type Dialogue } from '../../../lib/api'
 import { duration } from '../../../lib/format'
 import { usePoll } from '../../../lib/poll'
 import type { Job, LibraryVideo, VideoDetail } from '../../../lib/types'
+import OwnMoments, { momentsLength, type OwnMoment } from '../OwnMoments'
 import ShotSwap, { type SlotShot } from '../ShotSwap'
 import Segmented from '../../ui/Segmented'
 
@@ -18,7 +19,8 @@ export interface StyleEdit {
   cut_text: string | null
   end_text: string | null
   look: 'dark' | 'colour' | 'cool' | 'faded' | 'steel'
-  opening: 'scene' | 'text'       // flashy: start on a spoken scene, or on slow shots with typed text
+  opening: 'scene' | 'text' | 'moments'   // flashy: a spoken scene, or slow shots with typed text; any style: your own moments
+  moments: OwnMoment[]            // in the order they play
   scene_s: number                 // emotional, flashy: about how long the spoken scene runs
   dialogue_start: number | null
   dialogue_end: number | null
@@ -49,13 +51,13 @@ const AUDIO = /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i
 const KEY = 'ytstudio.styleEdit.v2'
 const CHANNEL = '@GameTechGuidess'   // the watermark until you type another one
 const DEFAULTS: StyleEdit = { style: 'bare_minimum', music: '', seed: 0, format: 'square', text: '', text_style: 'line', text_pos: 'middle', cut_text: '', end_text: '', look: 'dark',
-                              dialogue_start: null, dialogue_end: null, handle: CHANNEL, music_gain: 100, picks: {}, scene_s: 30, opening: 'scene', text_behind: false, half_grey: false, codec: 'h264' }
+                              dialogue_start: null, dialogue_end: null, handle: CHANNEL, music_gain: 100, picks: {}, scene_s: 30, opening: 'scene', moments: [], text_behind: false, half_grey: false, codec: 'h264' }
 
 function remembered(): StyleEdit {
   try {
     const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<StyleEdit>
     return { ...DEFAULTS, style: o.style ?? 'bare_minimum', music: o.music ?? '', format: o.format ?? 'square', handle: o.handle ?? CHANNEL,
-             text_style: o.text_style ?? 'line', text_pos: o.text_pos ?? 'middle', end_text: o.end_text ?? '', look: o.look ?? 'dark', scene_s: o.scene_s ?? 30, opening: o.opening ?? 'scene', codec: o.codec ?? 'h264' }
+             text_style: o.text_style ?? 'line', text_pos: o.text_pos ?? 'middle', end_text: o.end_text ?? '', look: o.look ?? 'dark', scene_s: o.scene_s ?? 30, opening: o.opening === 'text' ? 'text' : 'scene', codec: o.codec ?? 'h264' }
   } catch { return DEFAULTS }
 }
 
@@ -87,6 +89,8 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
   const [idea, setIdea] = useState('')
   const [hideIdeas, setHideIdeas] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [sendErr, setSendErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const { data: library } = usePoll<LibraryVideo[]>('/api/videos', 10000)
   const set = (p: Partial<StyleEdit>) => setS((o) => ({ ...o, ...p }))
@@ -103,22 +107,27 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
   const songs = (library ?? []).filter((v) => v.status === 'ready' && v.storage_path && AUDIO.test(v.storage_path) && !tracks.includes(v.storage_path.split('/').pop() ?? ''))
   const job = active('style_edit')
   const latest = styleEdits(video)[0]
+  const sending = active('resolve')
+  const sent = video.jobs.filter((j) => j.type === 'resolve' && j.clip_id === latest?.id && (j.status === 'done' || j.status === 'error') && j.created_at > (latest?.updated_at ?? '')).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+  const send = () => { setSendErr(null); setCopied(false); enqueue('resolve', video.id, {}, latest?.id).catch((e) => setSendErr((e as Error).message)) }
   const style = STYLES.find((x) => x.value === s.style) ?? STYLES[0]
+  const own = s.opening === 'moments'      // the story is your own moments, in any style
   const typedOpening = Boolean(style.typedToo) && s.opening === 'text'
-  const scene = Boolean(style.scene) && !typedOpening
+  const scene = Boolean(style.scene) && !typedOpening && !own
+  const bar = scene || own                 // the text is a title bar
   const fast = !style.scene || Boolean(style.typedToo)      // has fast cuts that can carry text
   const spoken = dialogue?.lines ?? []
   const lines = scene ? spoken : spoken.filter((l) => l.end - l.start <= 8.4)
-  const byText = typedOpening || hook === 'text'
-  const useLine = scene || !byText      // a scene always starts at a line: the picked one, or the best
+  const byText = !own && (typedOpening || hook === 'text')
+  const useLine = !own && (scene || !byText)      // a scene always starts at a line: the picked one, or the best
   const pickLine = (key: string) => { const l = lines.find((x) => `${x.start}-${x.end}` === key); set({ dialogue_start: l?.start ?? null, dialogue_end: l?.end ?? null, ...(scene ? { picks: {} } : {}) }) }
   const lineKey = s.dialogue_start != null ? `${s.dialogue_start}-${s.dialogue_end}` : ''
-  const blocked = !s.music ? 'Pick a song first.' : scene && !lines.length ? `This style needs a spoken scene. Run Prepare on this video first${style.typedToo ? ', or open with typed text' : ''}.` : !scene && !byText && s.dialogue_start == null ? 'Pick a spoken line first.' : null
+  const blocked = !s.music ? 'Pick a song first.' : own && !s.moments.length ? 'Add at least one moment first.' : own && momentsLength(s.moments) < 1.5 ? 'Your moments must add up to at least 1.5 seconds.' : own && momentsLength(s.moments) > 60 ? 'Your moments add up to more than 60 seconds. Shorten or remove some.' : scene && !lines.length ? `This style needs a spoken scene. Run Prepare on this video first${style.typedToo ? ', or open with typed text' : ''}.` : !own && !scene && !byText && s.dialogue_start == null ? 'Pick a spoken line first.' : null
 
   const thinking = active('style_text')
   const ideaJob = video.jobs.filter((j) => j.type === 'style_text' && (j.status === 'done' || j.status === 'error')).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
   const ideas = (ideaJob?.status === 'done' && ideaJob.id !== hideIdeas ? ideaJob.result?.options ?? [] : []) as TextIdea[]
-  const suggest = () => run('style_text', { style: s.style, music: s.music || null, seed: s.seed, picks: s.picks, idea: idea || null, handle: s.handle || null, scene_s: s.scene_s, opening: s.opening,
+  const suggest = () => run('style_text', { style: s.style, music: s.music || null, seed: s.seed, picks: s.picks, idea: idea || null, handle: s.handle || null, scene_s: s.scene_s, opening: s.opening, moments: s.moments,
                                             dialogue_start: useLine ? s.dialogue_start : null, dialogue_end: useLine ? s.dialogue_end : null })
   const useIdea = (o: TextIdea, all: boolean) => { setHook('text'); set({ text: o.hook.join('\n'), ...(all ? { cut_text: o.cuts.join('\n'), end_text: o.end } : {}) }) }
 
@@ -126,7 +135,7 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
     const next = STYLES.find((x) => x.value === value) ?? STYLES[0]
     // a scene style uses the text and the spoken line for other things, so they don't carry over
     const fresh = Boolean(next.scene) !== scene || next.typedToo || style.typedToo ? { text: '', cut_text: '', dialogue_start: null, dialogue_end: null } : {}
-    set({ style: value, picks: {}, seed: 0, ...fresh, ...next.with })
+    set({ style: value, picks: {}, seed: 0, ...fresh, ...next.with, ...(own ? { opening: 'moments' as const } : {}) })
   }
 
   const pickSong = async (value: string) => {
@@ -143,7 +152,7 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
   const make = (seed: number) => {
     const picks = seed === s.seed ? s.picks : {}      // other shots: start over
     set({ seed, picks })
-    run('style_edit', { ...s, seed, picks, text: scene || byText ? s.text : null,
+    run('style_edit', { ...s, seed, picks, text: bar || byText ? s.text : null,
                         dialogue_start: useLine ? s.dialogue_start : null, dialogue_end: useLine ? s.dialogue_end : null },
         'Making your edit. It shows up here and in Review.')
   }
@@ -167,16 +176,26 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
           </select>
           <label className="btn small">Upload<input type="file" accept="audio/*,video/*" hidden onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = '' }} /></label>
         </div>
-        <span className="muted small">{scene ? (fast ? 'Plays low under the voices, and its drop lands where the fast cuts start. Songs with a hard drop fit best.' : 'Plays low under the voices and comes up when the talking ends. Slow, sad songs fit best.') : "The song's drop lands where the fast cuts start."}</span>
+        <span className="muted small">{scene || (own && style.scene) ? (fast ? 'Plays low under the voices, and its drop lands where the fast cuts start. Songs with a hard drop fit best.' : 'Plays low under the voices and comes up when the talking ends. Slow, sad songs fit best.') : "The song's drop lands where the fast cuts start."}</span>
       </div>
 
-      {style.typedToo && (
+      {style.scene && (
         <div className="stack" style={{ gap: 6 }}>
           <strong>Opening</strong>
-          <Segmented value={s.opening} options={[{ value: 'scene', label: 'Spoken scene' }, { value: 'text', label: 'Typed text' }]} onChange={(opening) => set({ opening, picks: {}, text: '', dialogue_start: null, dialogue_end: null })} />
+          <Segmented value={!style.typedToo && s.opening === 'text' ? 'scene' : s.opening} options={[{ value: 'scene', label: 'Spoken scene' }, ...(style.typedToo ? [{ value: 'text' as const, label: 'Typed text' }] : []), { value: 'moments', label: 'My own moments' }]} onChange={(opening) => set({ opening, picks: {}, text: '', dialogue_start: null, dialogue_end: null })} />
           {typedOpening && <span className="muted small">Two slow shots with your text, then the drop. Works on videos without speech.</span>}
         </div>
       )}
+
+      {!style.scene && (
+        <div className="stack" style={{ gap: 6 }}>
+          <strong>Opening</strong>
+          <Segmented value={own ? 'moments' : hook} options={[{ value: 'text', label: 'Typed text' }, { value: 'line', label: 'Spoken line' }, { value: 'moments', label: 'My own moments' }]}
+                     onChange={(v) => { if (v !== 'moments') setHook(v); if (own !== (v === 'moments')) set({ opening: v === 'moments' ? 'moments' : 'scene', picks: {}, text: '' }) }} />
+        </div>
+      )}
+
+      {own && <OwnMoments videoId={video.id} moments={s.moments} lines={spoken} length={video.duration ?? null} onChange={(moments) => set({ moments })} playhead={playhead} onSeek={onSeek} />}
 
       {scene && (
         <div className="stack" style={{ gap: 6 }}>
@@ -218,13 +237,12 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
       </div>
 
       <div className="stack" style={{ gap: 6 }}>
-        <strong>{scene ? 'Title bar' : 'Hook'}</strong>
-        {!scene && !typedOpening && <Segmented value={hook} options={[{ value: 'text', label: 'Typed text' }, { value: 'line', label: 'Spoken line' }]} onChange={setHook} />}
-        {scene || byText ? (
+        <strong>{bar ? 'Title bar' : 'Hook'}</strong>
+        {bar || byText ? (
           <>
-            <textarea rows={3} maxLength={200} value={s.text ?? ''} placeholder={typedOpening ? 'they said he was *finished*\nhe was *just starting*' : style.hook} aria-label={scene ? 'Title bar' : 'Hook text'}
+            <textarea rows={3} maxLength={200} value={s.text ?? ''} placeholder={typedOpening ? 'they said he was *finished*\nhe was *just starting*' : bar && !style.scene ? 'POV: you took the *wrong one*' : style.hook} aria-label={bar ? 'Title bar' : 'Hook text'}
                       onChange={(e) => set({ text: e.target.value })} />
-            <span className="muted small">{typedOpening ? 'Two short lines work best. The last line turns green and shatters on the drop.' : style.hookHint}{!scene && ' Put *stars* around the words that should glow. Leave it empty for no text.'}</span>
+            <span className="muted small">{typedOpening ? 'Two short lines work best. The last line turns green and shatters on the drop.' : bar && !style.scene ? 'A white bar with this text slides in at the top for the first seconds. Leave it empty for no bar.' : style.hookHint}{!bar && ' Put *stars* around the words that should glow. Leave it empty for no text.'}</span>
           </>
         ) : lines.length ? (
           <>
@@ -285,7 +303,22 @@ export default function StyleSection({ video, dialogue, active, run, loaded, pla
           <div className="row wrap">
             <span className="muted small grow">{latest.title}</span>
             <a className="btn small" href={fileUrl(latest.output_path)} download>Download</a>
+            <button className="btn small accent" disabled={Boolean(sending)} onClick={send}>{sending ? (sending.status === 'queued' ? 'Queued' : `${Math.round(sending.progress ?? 0)}%`) : 'Send to Resolve'}</button>
           </div>
+          {sendErr && <p className="job-error small">{sendErr}</p>}
+          {sending && <span className="muted small">{sending.progress_note ?? 'Making the files for Resolve.'}</span>}
+          {!sending && sent?.status === 'error' && <p className="job-error small">{sent.error}</p>}
+          {!sending && sent?.status === 'done' && (
+            <div className="stack" style={{ gap: 4 }}>
+              <strong className="small">Ready for DaVinci Resolve</strong>
+              <span className="muted small">In Resolve: File, Import, Timeline, then pick {String(sent.result?.file)} in this folder. Keep the folder where it is.</span>
+              <div className="row">
+                <input type="text" className="grow" readOnly value={String(sent.result?.folder)} aria-label="Folder for Resolve" onFocus={(e) => e.target.select()} />
+                <button className="btn small" onClick={() => { void navigator.clipboard?.writeText(String(sent.result?.folder)).then(() => setCopied(true)) }}>{copied ? 'Copied' : 'Copy'}</button>
+              </div>
+              <span className="muted small">Every shot is there twice: with the app's effects on top, and clean underneath with room to trim. Captions are titles, and also in captions.srt. Text behind the character and half grey stay in the app's own video.</span>
+            </div>
+          )}
           <ShotSwap videoId={video.id} shots={(latest.render_settings?.shots ?? []) as SlotShot[]} picks={s.picks} saved={(latest.render_settings?.style_edit as StyleEdit).picks ?? {}}
                     onPicks={(picks) => set({ picks, seed: (latest.render_settings?.style_edit as StyleEdit).seed })} playhead={playhead} onSeek={onSeek}
                     disabled={Boolean(job) || busy || Boolean(blocked) || s.style !== (latest.render_settings?.style_edit as StyleEdit).style} onRemake={() => make((latest.render_settings?.style_edit as StyleEdit).seed)} />

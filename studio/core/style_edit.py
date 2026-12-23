@@ -451,13 +451,16 @@ def build_plan(analysis: dict, grid: dict | None, style: str = "bare_minimum", f
                text: str | None = None, dialogue: dict | None = None, words: list[dict] | None = None,
                tags: list[dict] | None = None, src_fps: float | None = None, look: str = "dark", text_style: str = "line",
                text_pos: str = "middle", cut_text: str | None = None, end_text: str | None = None,
-               picks: dict[str, float] | None = None) -> dict:
-    """Everything the renderer needs. `dialogue` = {"start", "end"} in source
+               picks: dict[str, float] | None = None, story: dict | None = None) -> dict:
+    """Everything the renderer needs. `story` = scene_edit.lay_out of the user's own moments, with their "shots", "pieces" and
+    "title", as the hook. `dialogue` = {"start", "end"} in source
     seconds makes that moment (picture and voice) the hook; otherwise `text`
     is shown over two slow shots."""
     st = STYLES[style]
     slow_mo = max(st["hook_speed"], min(1.0, 24 / src_fps)) if src_fps else st["hook_speed"]   # keep 24 real frames a second
-    if dialogue:
+    if story:
+        hook = story["frames"] / fps
+    elif dialogue:
         d0 = max(0.0, float(dialogue["start"]) - 0.25)
         d1 = min(float(dialogue["end"]) + 0.35, analysis.get("duration") or 1e9, d0 + MAX_DIALOGUE_HOOK_S)
         hook = d1 - d0
@@ -478,7 +481,10 @@ def build_plan(analysis: dict, grid: dict | None, style: str = "bare_minimum", f
     cands = windows(analysis["shots"], longest + 0.02, tags)
     shots: list[dict] = []
     used: set[int] = set()
-    if dialogue:
+    if story:
+        shots = [dict(s) for s in story["shots"]]
+        used = {i for i, sh in enumerate(analysis["shots"]) if any(sh["start"] < p["end"] and sh["end"] > p["start"] for p in story["pieces"])}
+    elif dialogue:
         near = [r[4] for sh in analysis["shots"] for i, r in enumerate(sh["rows"])
                 if r[4] and d0 <= sh["start"] + i / AN_FPS <= d1]
         cx = sorted(f[0] for f in near)[len(near) // 2] if near else 0.5
@@ -525,10 +531,12 @@ def build_plan(analysis: dict, grid: dict | None, style: str = "bare_minimum", f
                       "part": "heavy" if st["heavier"] and i >= st["shots"] else "clean", "entry": st["entries"][i % len(st["entries"])], "variant": i % 4,
                       "slot": str(i % st["shots"] + 1), "move": st["moves"][i % len(st["moves"])] if st.get("moves") else None, "mirror": str(i % st["shots"] + 1) in st.get("mirror", ())})
     for a, b in zip(shots, shots[1:]):
-        a["exit"] = b["entry"] if b["entry"] in EXITS else "none"
+        a["exit"] = b["entry"] if b["entry"] in EXITS and a["part"] != "scene" else "none"
     shots[-1]["exit"] = "none"
 
-    if dialogue:
+    if story:
+        captions = story["captions"]
+    elif dialogue:
         captions = _spoken_words(words or [], d0, d0 + hook) if not text else \
             _typed_words(colour_words(parse_lines(text)), _spans(parse_lines(text), 0.0, hook))
     elif st.get("stacked") and text_style == "line":
@@ -550,12 +558,12 @@ def build_plan(analysis: dict, grid: dict | None, style: str = "bare_minimum", f
         captions.append({"start": end_s + 0.1, "end": end_s + tail_f / fps, "words": [{**w, "s": end_s + 0.1} for w in words_], "centre": True})
     for sh in shots:
         sh["look"] = look
-        sh["frame"] = bool(st.get("frame"))
+        sh["frame"] = bool(st.get("frame")) and sh["part"] != "scene"
     seek = anchor - hook
     return {"style": style, "fps": fps, "seed": seed, "shots": shots, "captions": captions, "text_pos": text_pos, "hook_s": round(hook, 3),
             "tail_frames": tail_f, "total_s": round((frames[-1] + tail_f) / fps, 3), "beats_per_cut": k,
             "music": {"seek_s": round(max(0.0, seek), 3), "delay_s": round(max(0.0, -seek), 3), "anchored_on": anchored_on},
-            "dialogue": {"start": round(d0, 3)} if dialogue else None, "shatter": shatter, "soft_frame": bool(st.get("soft_frame"))}
+            "dialogue": story["dialogue"] if story else {"start": round(d0, 3)} if dialogue else None, "title": story["title"] if story else None, "shatter": shatter, "soft_frame": bool(st.get("soft_frame"))}
 
 
 def _shatter_line(captions: list[dict], drop: float) -> dict | None:
@@ -640,17 +648,9 @@ ENTRY_S = 0.17
 SPIN_S = 0.20
 
 
-def shot_filter(shot: dict, w: int, h: int, fps: float, trim: tuple[float, float] = (0.0, 0.0)) -> str:
-    """The -filter_complex for one shot: [0:v] in, [v] out."""
-    n = shot["frames"]
-    length = n / fps
-    speed = float(shot.get("speed", 1.0))
-    heavy = shot["part"] == "heavy"
-    hook = shot["part"] == "hook"
-    still = shot["part"] in ("scene", "calm")      # no punch on the cut, a slower push in
-    ar = w / h
-    over = 1.5            # zoompan moves in whole input pixels: feed it a bigger picture
-    iw, ih = round(w * over / 2) * 2, round(h * over / 2) * 2
+def framing(shot: dict, ar: float, fps: float, trim: tuple[float, float] = (0.0, 0.0)) -> list[str]:
+    """The filters that put a shot on the edit's clock and crop it to the frame: everything before the effects."""
+    length, still = shot["frames"] / fps, shot["part"] in ("scene", "calm")
     # small faces are brought closer, up to 1.7x, so cuts read as close-ups
     face = float(shot.get("face") or 0)
     tight = max(1.0, min(1.2 if still else 1.7, 0.42 / face)) if face else 1.0
@@ -660,10 +660,24 @@ def shot_filter(shot: dict, w: int, h: int, fps: float, trim: tuple[float, float
     if shot["part"] == "scene":       # stays on the source's clock, frame for frame with scene_edit.exact_cuts
         pre.append(f"fps={fps:.4f}:start_time=0:round=up")
     else:
-        pre += [f"setpts=(PTS-STARTPTS)/{speed:.4f}", f"fps={fps:.4f}"]
+        pre += [f"setpts=(PTS-STARTPTS)/{float(shot.get('speed', 1.0)):.4f}", f"fps={fps:.4f}"]
     pre.append(f"tpad=stop_mode=clone:stop_duration={length:.3f}")
     pre.append(f"crop=w=min(iw\\,ih*{ar:.5f})/{tight:.3f}:h=min(ih\\,iw/{ar:.5f})/{tight:.3f}"
                f":x=max(0\\,min(iw-ow\\,iw*{shot['cx']:.3f}-ow/2)):y=max(0\\,min(ih-oh\\,ih*{shot['cy']:.3f}-oh/2))")
+    return pre
+
+
+def shot_filter(shot: dict, w: int, h: int, fps: float, trim: tuple[float, float] = (0.0, 0.0)) -> str:
+    """The -filter_complex for one shot: [0:v] in, [v] out."""
+    n = shot["frames"]
+    length = n / fps
+    heavy = shot["part"] == "heavy"
+    hook = shot["part"] == "hook"
+    still = shot["part"] in ("scene", "calm")      # no punch on the cut, a slower push in
+    ar = w / h
+    over = 1.5            # zoompan moves in whole input pixels: feed it a bigger picture
+    iw, ih = round(w * over / 2) * 2, round(h * over / 2) * 2
+    pre = framing(shot, ar, fps, trim)
     pre.append(f"scale={iw}:{ih}:flags=bicubic,setsar=1")
     # slow push in, plus a quick settle at the start of a beat shot
     t = f"on/{fps:.4f}"
@@ -958,6 +972,30 @@ def _cut_out(plan: dict, parts: list[Path], w: int, h: int, behind: bool, half_g
     return parts, masks
 
 
+def _song(plan: dict, gain: float) -> str:
+    """The song over the whole edit: quiet under the hook, full from the first beat cut."""
+    ms, hook, ramp = round(plan["music"]["delay_s"] * 1000), plan["hook_s"], plan.get("ramp_s", 0.12)
+    low, total, tail = 0.32 if plan["dialogue"] else 0.6, plan["total_s"], plan["tail_frames"] / plan["fps"]
+    return (f"aformat=sample_rates=48000:channel_layouts=stereo,adelay={ms}|{ms},apad,atrim=0:{total:.3f},"
+            f"volume='{gain:.3f}*if(lt(t,{hook - ramp:.3f}),{low},if(lt(t,{hook:.3f}),{low}+(1-{low})*(t-{hook - ramp:.3f})/{ramp:.3f},1))':eval=frame,"
+            f"afade=t=in:d=0.15,afade=t=out:st={total - tail - 0.05:.3f}:d={tail:.3f}")
+
+
+def _voice(plan: dict, src: Path, first: int) -> tuple[list[str], str]:
+    """(inputs, filter chain without its output label) for the hook's own sound: one stretch of the source, or several joined."""
+    pieces = plan["dialogue"].get("pieces") or [{"start": plan["dialogue"]["start"], "length": plan["hook_s"]}]
+    inputs, chains = [], []
+    for i, p in enumerate(pieces):
+        inputs += ["-ss", f"{p['start']:.3f}", "-t", f"{p['length']:.6f}", "-i", str(src)]
+        soft = f",afade=t=in:d=0.03,afade=t=out:st={max(0.0, p['length'] - 0.04):.3f}:d=0.04" if len(pieces) > 1 else ""
+        chains.append(f"[{first + i}:a:0]aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=0:{p['length']:.6f}{soft}")
+    end = (f"{_duck(plan['dialogue'].get('talk'))}afade=t=in:d=0.05,afade=t=out:st={max(0, plan['hook_s'] - 0.15):.3f}:d=0.15,"
+           f"apad,atrim=0:{plan['total_s']:.3f}")
+    if len(pieces) == 1:
+        return inputs, f"{chains[0]},{end}"
+    return inputs, ";".join(f"{c}[v{i}]" for i, c in enumerate(chains)) + ";" + "".join(f"[v{i}]" for i in range(len(pieces))) + f"concat=n={len(pieces)}:v=0:a=1,{end}"
+
+
 def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools, encoder: str, report: Report,
                 should_cancel: ShouldCancel, fmt: str = "square", handle: str | None = None,
                 trim: tuple[float, float] = (0.0, 0.0), dust: Path | None = None, music_gain: float = 1.0,
@@ -1038,18 +1076,12 @@ def render_plan(src: Path, music: Path, out_path: Path, plan: dict, tools: Tools
         # sound: the song quieter under the hook, full from the first beat cut; the hook's own voice on top
         m = plan["music"]
         inputs += ["-ss", f"{m['seek_s']:.3f}", "-i", str(music)]
-        hook = plan["hook_s"]
-        ms = round(m["delay_s"] * 1000)
-        low = 0.32 if plan["dialogue"] else 0.6
-        ramp = plan.get("ramp_s", 0.12)
-        g.append(f"[{n}:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay={ms}|{ms},apad,atrim=0:{total:.3f},"
-                 f"volume='{music_gain:.3f}*if(lt(t,{hook - ramp:.3f}),{low},if(lt(t,{hook:.3f}),{low}+(1-{low})*(t-{hook - ramp:.3f})/{ramp:.3f},1))':eval=frame,"
-                 f"afade=t=in:d=0.15,afade=t=out:st={total - tail - 0.05:.3f}:d={tail:.3f}[mus]")
+        g.append(f"[{n}:a]{_song(plan, music_gain)}[mus]")
         amap = "[mus]"
         if plan["dialogue"] and has_audio:
-            inputs += ["-ss", f"{plan['dialogue']['start']:.3f}", "-t", f"{hook:.3f}", "-i", str(src)]
-            g.append(f"[{n + 1}:a:0]aformat=sample_rates=48000:channel_layouts=stereo,{_duck(plan['dialogue'].get('talk'))}afade=t=in:d=0.05,"
-                     f"afade=t=out:st={max(0, hook - 0.15):.3f}:d=0.15,apad,atrim=0:{total:.3f}[voice];"
+            more, chain = _voice(plan, src, n + 1)
+            inputs += more
+            g.append(f"{chain}[voice];"
                      f"[mus][voice]amix=inputs=2:normalize=0:duration=first[mixed]")
             amap = "[mixed]"
         g.append(f"{amap}alimiter=limit=0.7:level=false[a]")

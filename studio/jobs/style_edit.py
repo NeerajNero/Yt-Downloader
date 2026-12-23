@@ -63,9 +63,11 @@ def _analysis(ctx: JobContext, video: dict, src, trim: tuple[float, float], arou
     return data
 
 
-def make_plan(ctx: JobContext, video: dict, src, trim: tuple[float, float], grid: dict | None, exact: bool = True) -> tuple[dict, list[dict]]:
-    """(plan, transcript words). `exact` puts a scene's cuts on the right frame; text ideas don't need that."""
-    p = ctx.payload
+def make_plan(ctx: JobContext, video: dict, src, trim: tuple[float, float], grid: dict | None, exact: bool = True,
+              payload: dict | None = None) -> tuple[dict, list[dict]]:
+    """(plan, transcript words). `exact` puts a scene's cuts on the right frame; text ideas don't need that.
+    `payload`: the edit's choices when they aren't this job's own (jobs/resolve.py)."""
+    p = payload or ctx.payload
     transcript = ctx.asset_json(video, "transcript") or {}
     words = [w for s in transcript.get("segments") or [] for w in s.get("words") or []]
     fps = ctx.tools.probe_fps(src)
@@ -74,6 +76,8 @@ def make_plan(ctx: JobContext, video: dict, src, trim: tuple[float, float], grid
     st = core.STYLES[p["style"]]
     if st.get("sign_off") and not shared.get("end_text"):
         shared["end_text"] = p.get("handle")
+    if p.get("opening") == "moments":
+        return _own_plan(ctx, video, src, trim, grid, exact, words, shared, p), words
     typed = bool(st.get("typed_hook")) and p.get("opening") == "text"
     if typed or not st.get("scene"):
         dialogue = {"start": p["dialogue_start"], "end": p["dialogue_end"]} if p["dialogue_start"] is not None and not typed else None
@@ -89,6 +93,24 @@ def make_plan(ctx: JobContext, video: dict, src, trim: tuple[float, float], grid
     if exact:
         segs = scene_edit.exact_cuts(src, segs, ctx.tools)
     return scene_edit.build_plan(analysis, grid, p["style"], scene, segs, words=words, **shared), words
+
+
+def _own_plan(ctx: JobContext, video: dict, src, trim: tuple[float, float], grid: dict | None, exact: bool, words: list[dict], shared: dict,
+              p: dict) -> dict:
+    """The edit opens on the user's own moments, in their order; the style's shots follow from the drop."""
+    st = core.STYLES[p["style"]]
+    story = scene_edit.own_story(p["moments"], words, closing=bool(p.get("cut_text")) and bool(st.get("scene")) and not st.get("moves"),
+                                 hold=st.get("scene_hold_s"), duration=ctx.tools.probe_duration(src))
+    analysis = _analysis(ctx, video, src, trim, (story["start"], story["end"]) if st.get("scene") else None)
+    segs = scene_edit.own_segments(analysis, story)
+    if exact:
+        segs = [s for i in range(len(story["pieces"])) for s in scene_edit.exact_cuts(src, [x for x in segs if x["piece"] == i], ctx.tools)]
+    if st.get("scene"):
+        return scene_edit.build_plan(analysis, grid, p["style"], story, segs, words=words, **shared)
+    laid = scene_edit.lay_out(story, segs, words, 60.0)
+    laid.update(shots=scene_edit.scene_shots(segs, laid, p.get("look") or "dark"), pieces=story["pieces"],
+                title=scene_edit.title_bar(p.get("text"), laid["frames"] / 60))
+    return core.build_plan(analysis, grid, p["style"], story=laid, **shared)
 
 
 def _dust(ctx: JobContext):

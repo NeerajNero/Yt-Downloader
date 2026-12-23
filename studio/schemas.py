@@ -298,6 +298,26 @@ class StylePayload(BaseModel):
     url: str | None = None
 
 
+class OwnMoment(BaseModel):
+    """One piece of the user's own story, in source seconds. `text` is only for showing it in the app."""
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    text: str | None = Field(None, max_length=400)
+
+    @model_validator(mode="after")
+    def _ok(self):
+        if not 0.3 <= self.end - self.start <= 30:
+            raise ValueError("Each moment must be between 0.3 and 30 seconds.")
+        return self
+
+
+def check_moments(opening: str, moments: list[OwnMoment]) -> None:
+    if opening == "moments" and not moments:
+        raise ValueError("Add at least one moment first.")
+    if opening == "moments" and not 1.5 <= sum(m.end - m.start for m in moments) <= 60:
+        raise ValueError("Your moments must add up to between 1.5 and 60 seconds.")
+
+
 class StyleEditPayload(BaseModel):
     """A finished short in a fixed style (studio/core/style_edit.py STYLES)."""
     style: Literal["bare_minimum", "like_a_taxi", "emotional", "flashy"] = "bare_minimum"
@@ -310,7 +330,8 @@ class StyleEditPayload(BaseModel):
     cut_text: str | None = Field(None, max_length=400)   # one line per row, spread over the beat cuts
     end_text: str | None = Field(None, max_length=80)    # shown on black at the end
     look: Literal["dark", "colour", "cool", "faded", "steel"] = "dark"
-    opening: Literal["scene", "text"] = "scene"      # flashy: start on a spoken scene, or on slow shots with typed text
+    opening: Literal["scene", "text", "moments"] = "scene"      # flashy: a spoken scene, or slow shots with typed text; any style: own moments
+    moments: list[OwnMoment] = Field(default_factory=list, max_length=20)      # in the order they play
     scene_s: float = Field(30, ge=12, le=50)         # emotional, flashy: about how long the spoken scene runs
     # swapped shots: slot (hook1.., cover1.., 1..15) -> source second it starts at
     picks: dict[Literal["hook1", "hook2", "hook3", "1", "2", "3", "4", "5", "6", "7", "8",
@@ -342,6 +363,7 @@ class StyleEditPayload(BaseModel):
         if len(rows) > most:
             raise ValueError(f"Text during the cuts can have at most {most} rows, one per cut.")
         self.cut_text = "\n".join(rows) or None
+        check_moments(self.opening, self.moments)
         return self
 
 
@@ -356,7 +378,8 @@ class StyleTextPayload(BaseModel):
                         "cover1", "cover2", "cover3", "cover4", "cover5", "cover6"], Annotated[float, Field(ge=0)]] = Field(default_factory=dict)
     dialogue_start: float | None = Field(None, ge=0)
     dialogue_end: float | None = Field(None, ge=0)
-    opening: Literal["scene", "text"] = "scene"
+    opening: Literal["scene", "text", "moments"] = "scene"
+    moments: list[OwnMoment] = Field(default_factory=list, max_length=20)
     scene_s: float = Field(30, ge=12, le=50)
     idea: str | None = Field(None, max_length=200)     # what the editor is after, in their words
     handle: str | None = Field(None, max_length=40)
@@ -367,8 +390,13 @@ class StyleTextPayload(BaseModel):
             raise ValueError("music must be a file in the music folder.")
         if self.dialogue_start is None or self.dialogue_end is None or self.dialogue_end <= self.dialogue_start:
             self.dialogue_start = self.dialogue_end = None
+        check_moments(self.opening, self.moments)
         self.idea = (self.idea or "").strip() or None
         return self
+
+
+class ResolvePayload(BaseModel):
+    """A finished style edit (the job's clip_id) as a DaVinci Resolve timeline with its media."""
 
 
 class BeatsPayload(BaseModel):
@@ -401,6 +429,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
     "render": RenderPayload,
     "style_edit": StyleEditPayload,
     "style_text": StyleTextPayload,
+    "resolve": ResolvePayload,
     "clippack": ClipPackPayload,
     "tighten": TightenPayload,
     "suggest": SuggestPayload,
@@ -414,7 +443,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
 }
 
 # Job types that need a video_id.
-NEEDS_VIDEO = {"style_edit", "style_text", "transcribe", "scenes", "borders", "convert", "render", "clippack",
+NEEDS_VIDEO = {"style_edit", "style_text", "resolve", "transcribe", "scenes", "borders", "convert", "render", "clippack",
                "tighten", "suggest", "postkit", "plan", "dialogue", "tags", "preview", "enhance"}
 
 
